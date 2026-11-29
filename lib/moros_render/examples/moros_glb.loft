@@ -27,7 +27,7 @@ fn main() {
     println("error: input file not found: {cli_in}");
     return;
   }
-  cli_json = cli_in_file.content();
+  cli_json = cli_in_file.content() ?? "";
   if len(cli_json) == 0 {
     println("error: input file is empty or non-UTF-8: {cli_in}");
     return;

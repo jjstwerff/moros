@@ -1,7 +1,7 @@
 [package]
 name    = "moros_sim"
 version = "0.1.0"
-loft    = ">=2026.10.0"
+loft    = ">=2026.11.20261128"
 
 [library]
 entry = "src/moros_sim.loft"
@@ -10,5 +10,5 @@ entry = "src/moros_sim.loft"
 moros_map    = { path = "../moros_map" }
 moros_editor = { path = "../moros_editor" }
 moros_render = { path = "../moros_render" }
-graphics     = ">=0.13.3"
-mesh3d       = ">=0.1.2"
+graphics     = ">=0.14.4"
+mesh3d       = ">=0.1.5"

@@ -27,10 +27,10 @@ References:
 
 ## Loft feature dependencies
 
-**The three blockers this table used to list are gone.** `graphics` 0.5.0 ships the GL
-bindings, PNG and fonts; the interpreter loads hand-written native libraries; and
-`loft --html` runs the same source in the browser with every `gl_*` call bridged to
-WebGL2. There is no wall between platforms — see
+**The three blockers this table used to list are gone.** `graphics` (`>=0.14.4`) ships GPU
+drawing, PNG (via `imaging`) and fonts over C shims; the interpreter and C backend load the
+same C shims; and `loft --html` runs the same source in the browser over WebGL2. There is
+no wall between platforms — see
 [EDITOR_SUBSTRATE.md](EDITOR_SUBSTRATE.md) § One program, four targets.
 
 | Feature | Status | Used by | Notes |
@@ -38,12 +38,12 @@ WebGL2. There is no wall between platforms — see
 | Structs, enums, vectors, JSON | Working | data model | -- |
 | Pure-loft package deps | Working | editor ops | -- |
 | 2D Canvas rasterizer | Working | material swatches | `graphics` entry module |
-| GLB binary writer | Working | export | `save_glb` / `save_scene_glb` |
-| Mat4/Vec3 math, Mesh/Scene/Material | Working | render | `graphics` math + mesh + scene |
-| Native dispatch from the interpreter | **Working** | render | hand-written native libs are rustc-independent |
-| GL bindings | **Working** | render | windows, shaders, VAOs, textures, FBOs, `gl_draw` |
-| PNG + fonts | **Working** | art, labels | `png` / `fontdue` via the native cdylib |
-| Browser target (`--html`) | **Working** | the browser editor | one self-contained file; `gl_*` → WebGL2 imports |
+| GLB binary writer | Working | export | `save_glb` / `save_scene_glb` (`glb`) |
+| Mat4/Vec3 math, Mesh/Scene/Material | Working | render | `mesh3d` |
+| Native dispatch from the interpreter | **Working** | render | C-shim libraries (`cc`, no rustc dependency) |
+| GPU / GL bindings | **Working** | render | windows, shaders, meshes, textures, framebuffers (`graphics` / `gpu`) |
+| PNG + fonts | **Working** | art, labels | `imaging` C shim + `graphics` TrueType rasterizer |
+| Browser target (`--html`) | **Working** | the browser editor | one self-contained file; WebGL2 JS bridge |
 | Browser filesystem | **Absent by design** | save / load | goes through `host_output` / `loftPush` to a JS shell |
 
 `--native-wasm` is the *headless / server* target and is roughly 4× heavier; the browser

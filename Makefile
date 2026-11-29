@@ -1,14 +1,12 @@
-.PHONY: serve stop creator upload tests lib-test
+.PHONY: serve stop creator upload tests lib-test lib-test-native html-check
 
-# `lib-test` pipes loft's output through grep, and a pipeline's status is the
-# LAST command's — so without pipefail the gate would report grep's success and
-# scroll straight past a failing package.
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
 PORT ?= 8000
 PY ?= python3
 LOFT ?= loft
+BUILD_DIR ?= target/loft
 
 # The loft packages under lib/, in dependency order.
 LIB_PACKAGES = moros_map moros_editor moros_render moros_sim moros_ui
@@ -25,14 +23,23 @@ upload:
 tests:
 	npm test
 
-# Every loft package's own test suite.  `loft test` exits 1 on failure
-# (verified), so the `||` makes one red package fail the whole target
-# instead of scrolling past.
+# Every loft package's own test suite on the interpreter, warnings denied.
 lib-test:
 	@for p in $(LIB_PACKAGES); do \
-		printf '\n=== %s ===\n' "$$p"; \
-		( cd lib/$$p && $(LOFT) test 2>&1 | grep -viE '^  Warning' ) \
+		printf '\n=== %s (--interpret) ===\n' "$$p"; \
+		( cd lib/$$p && LOFT_DENY_WARNINGS=1 $(LOFT) test --interpret ) \
 			|| { echo "FAILED: $$p"; exit 1; }; \
 	done
 
+# Every loft package's own test suite on the C backend (--native), warnings denied.
+lib-test-native:
+	@for p in $(LIB_PACKAGES); do \
+		printf '\n=== %s (--native) ===\n' "$$p"; \
+		( cd lib/$$p && LOFT_DENY_WARNINGS=1 $(LOFT) test --native ) \
+			|| { echo "FAILED: $$p"; exit 1; }; \
+	done
 
+# Browser (--html) procedural swatch thumbnail + 3-D scene build check (loft#950).
+html-check:
+	@mkdir -p $(BUILD_DIR)
+	cd lib/moros_render && LOFT_DENY_WARNINGS=1 $(LOFT) --html $(abspath $(BUILD_DIR)/swatch_thumbs.html) examples/swatch_thumbs.loft

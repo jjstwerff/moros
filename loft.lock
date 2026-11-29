@@ -4,7 +4,7 @@ schema_version = 1
 
 [[package]]
 name = "hex_grid"
-version = "0.1.2"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_grid-v0.1.2/hex_grid-0.1.2.tar.gz"
-sha256 = "3555008637ffd46b097c4fca0805ac30806987a1922098b8a396d2c5ce10a92d"
+version = "0.1.5"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_grid-v0.1.5/hex_grid-0.1.5.tar.gz"
+sha256 = "28aa9175fe65c008ad60293242513e830bf6b37a18b18c7959b7d09bfbf6d1a9"
 source = "registry"

@@ -74,16 +74,15 @@ pub fn tool_apply(pos: Vec3, cy: integer, m: Map, t: ToolState) {
   if t.ts_current == ToolKind.None { return; }
 
   if t.ts_current == ToolKind.RaiseHex {
-    h = map_get_hex(m, q, r, cy);
-    map_set_height(m, q, r, cy, h.h_height + t.ts_height_step);
+    cur = &map_hex_mut(m, q, r, cy);
+    cur.h_height += t.ts_height_step;
     return;
   }
 
   if t.ts_current == ToolKind.LowerHex {
-    h = map_get_hex(m, q, r, cy);
-    new_h = h.h_height - t.ts_height_step;
-    if new_h < 0 { new_h = 0; }
-    map_set_height(m, q, r, cy, new_h);
+    cur = &map_hex_mut(m, q, r, cy);
+    new_h = cur.h_height - t.ts_height_step;
+    cur.h_height = if new_h < 0 { 0 } else { new_h };
     return;
   }
 

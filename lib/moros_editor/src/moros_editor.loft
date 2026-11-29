@@ -106,7 +106,7 @@ pub fn undo_pop(s: UndoStack, m: Map) -> boolean {
   count = count_logical_group(s.us_entries);
   for k in 0..count {
     idx = n - 1 - k;
-    e = s.us_entries[idx];
+    e = s.us_entries[idx]!;
     cur = map_get_hex(m, e.ue_q, e.ue_r, e.ue_cy);
     s.us_redo += [UndoEntry {
       ue_q: e.ue_q, ue_r: e.ue_r, ue_cy: e.ue_cy,
@@ -127,7 +127,7 @@ pub fn redo(s: UndoStack, m: Map) -> boolean {
   count = count_logical_group(s.us_redo);
   for k in 0..count {
     idx = n - 1 - k;
-    e = s.us_redo[idx];
+    e = s.us_redo[idx]!;
     cur = map_get_hex(m, e.ue_q, e.ue_r, e.ue_cy);
     s.us_entries += [UndoEntry {
       ue_q: e.ue_q, ue_r: e.ue_r, ue_cy: e.ue_cy,
@@ -197,8 +197,7 @@ pub fn slope_path_with_undo(s: UndoStack, m: Map, q1: integer, r1: integer, q2: 
     return;
   }
   for i in 0..=dist {
-    q = lerp_int(q1, q2, i, dist);
-    r = lerp_int(r1, r2, i, dist);
+    (q, r) = hex_line_at(q1, r1, q2, r2, i, dist);
     h = lerp_int(h_start, h_end, i, dist);
     set_height_with_undo(s, m, q, r, cy, h);
   }
@@ -303,7 +302,7 @@ pub fn moros_stencil_stamp(m: Map, stencil: StencilDef, q: integer, r: integer, 
   for ss_sh in stencil.sd_hexes {
     tq = q + ss_sh.sh_dq - stencil.sd_origin_q;
     tr = r + ss_sh.sh_dr - stencil.sd_origin_r;
-    cur = map_get_hex(m, tq, tr, cy);
+    cur = &map_hex_mut(m, tq, tr, cy);
     if mode == 0 {
       // REPLACE — overwrite everything.
       cur.h_height = ss_sh.sh_height;
@@ -337,7 +336,6 @@ pub fn moros_stencil_stamp(m: Map, stencil: StencilDef, q: integer, r: integer, 
       cur.h_wall_ne = ss_sh.sh_wall_ne;
       cur.h_wall_se = ss_sh.sh_wall_se;
     }
-    map_set_hex(m, tq, tr, cy, cur);
   }
 }
 

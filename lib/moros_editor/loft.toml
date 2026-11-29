@@ -1,10 +1,11 @@
 [package]
 name    = "moros_editor"
 version = "0.1.0"
-loft    = ">=2026.10.0"
+loft    = ">=2026.11.20261128"
 
 [library]
 entry = "src/moros_editor.loft"
 
 [dependencies]
 moros_map = { path = "../moros_map" }
+hex_field = ">=0.1.7"
