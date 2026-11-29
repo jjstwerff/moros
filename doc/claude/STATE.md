@@ -17,14 +17,13 @@ recovered from loft's history at `ade530c2^`, where they had sat unmoved since J
 
 | package | tests |
 |---|---|
-| `moros_map` | 66 |
+| `moros_map` | 69 |
 | `moros_editor` | 50 |
 | `moros_render` | 163 |
 | `moros_sim` | 137 |
 | `moros_ui` | 41 |
 
-**457 green, and zero warnings from Moros sources.** `make lib-test` runs them all and was
-proven to go red (a gate nobody has seen fail is not a gate).
+**460 green across `--interpret` and `--native`, and zero warnings under `LOFT_DENY_WARNINGS=1`.** `make lib-test` and `make lib-test-native` run them all, and `make html-check` verifies the `--html` swatch thumbnail + scene build.
 
 **Contributions to the shared library** (`loft-libs-world` `dev`, package `hex_field`, 47
 tests): the interchange document format, the stencil mechanism, the authoring `EdgeSet`,
@@ -79,10 +78,7 @@ at least one stencil.
 **#6, #7** — not started. #7 (`hex_editor`, the universal editor library) is the one that
 carries the framing; #6 is Moros's configuration of it.
 
-**Upstream** — `doc/claude/LOFT_HANDOFF.md` holds H4 (a null reaching exported glTF with a
-clean analysis, not minimised after ten hypotheses), H5 (nested `for _ in` runs its outer
-body once — four-line reproducer), and H6 (chaining a struct-returning transform empties it).
-H1–H3 are fixed upstream.
+**Upstream** — `doc/claude/LOFT_HANDOFF.md` has `OPEN: 0`; H1–H6 and `--html` thumbnail compilation (`loft#950`) are all fixed upstream and recorded in `doc/claude/LOFT_HANDOFF-history.md`.
 
 ## How to run things
 

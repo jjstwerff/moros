@@ -57,9 +57,12 @@ See `doc/npcs/goals.md` §"Character sheet" for the per-NPC sheet workflow.
 ## Tests and commands
 
 ```
-make tests    # run test suite (mocha, in test/)
-make serve    # serve html/ on localhost:8000
-make creator  # open character creator in firefox
+make tests            # run JS test suite (mocha, in test/)
+make lib-test         # run loft package suites on --interpret (warnings denied)
+make lib-test-native  # run loft package suites on --native C backend (warnings denied)
+make html-check       # verify --html browser build of swatch thumbnails + 3-D scene
+make serve            # serve html/ on localhost:8000
+make creator          # open character creator in firefox
 ```
 
 Test file: `test/progression.test.js` — covers character progression logic.

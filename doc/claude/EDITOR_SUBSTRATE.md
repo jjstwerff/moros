@@ -225,17 +225,17 @@ build is what it adopts, so its constraints are ours to satisfy now, not later.
 ### One program, four targets — there is no platform wall
 
 The configurations above look like they need different builds. They do not, because loft
-does not put a wall between platforms. **The same `.loft` source runs on desktop OpenGL
-through `graphics`'s native cdylib and on WebGL2 through the browser bridge** —
-`HTML_EXPORT.md` states it plainly, and the shader-version difference (desktop `#version
-330 core` → GLSL ES 3.00) is rewritten transparently in `gl_create_shader`, because the
+does not put a wall between platforms. **The same `.loft` source runs on desktop GPU
+backends through `graphics`'s C shims (`gpu` / `gpu_gl` / `gpu_host`) and on WebGL2 in
+the browser** — `HTML_EXPORT.md` states it plainly, and the shader-version difference
+(desktop `#version 330 core` → GLSL ES 3.00) is rewritten transparently, because the
 GLSL subset our shaders use is shared between the profiles.
 
 | Target | What it is | Where it serves us |
 |---|---|---|
-| interpreter | `loft --interpret`, loading hand-written native libs | tests and quick checks |
-| `--native` | a real binary in its own OpenGL window | the desktop editor, and the Workbench's game plane |
-| `--html` | `wasm32-unknown-unknown` cdylib + inline JS bridge, one self-contained file, compiled WASM at native speed | the browser editor |
+| interpreter | `loft --interpret`, loading C-shim native libs | tests and quick checks |
+| `--native` / `--ship` | C-compiled binary (`cc`, `-O3` on `--ship`) in its own GPU window | the desktop editor, and the Workbench's game plane |
+| `--html` | `clang --target=wasm32` C shims + inline WebGL2 JS bridge, one self-contained file | the browser editor |
 | `--native-android` | cross-compiled to a **signed APK**, EGL/GLES-3.0 on the native window | a native Android client |
 | `--native-wasm` | `wasm32-wasip2`, full WASI | headless and server use — **not** for the browser; ~4× heavier |
 

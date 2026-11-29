@@ -45,24 +45,25 @@ One program, several targets — the editor is built, not assembled from modules
 LOFT := loft
 EDITOR := src/scene_editor.loft
 
-editor-browser:                 # self-contained HTML, gl_* → WebGL2
-	$(LOFT) --html $(EDITOR) -o html/scene-editor.html
+editor-browser:                 # self-contained HTML, WebGL2
+	$(LOFT) --ship --html html/scene-editor.html $(EDITOR)
 
-editor-native:                  # desktop window, native GL
-	$(LOFT) --native $(EDITOR) -o bin/scene-editor
+editor-native:                  # release desktop binary (-O3 C backend)
+	$(LOFT) --ship --out bin $(EDITOR)
 
 editor-android:                 # signed APK; needs ANDROID_NDK_HOME/ANDROID_HOME/JAVA_HOME
-	$(LOFT) --native-android $(EDITOR) -o build/scene-editor.apk
+	$(LOFT) --ship --native-android build/scene-editor.apk $(EDITOR)
 
-glb: ; $(LOFT) --native lib/moros_render/examples/moros_glb.loft -o bin/moros_glb
+glb: ; $(LOFT) --ship --out bin lib/moros_render/examples/moros_glb.loft
 
-test: ; cd lib/moros_map && loft test    # and each sibling package
+test: ; make lib-test && make lib-test-native
 ```
 
-`graphics` comes from the **registry** (`graphics = ">=0.13.3"` in
+`graphics` comes from the **registry** (`graphics = ">=0.14.4"` in
 `moros_render/loft.toml`), not by path from a loft checkout — it is a published package with
-GL, PNG, fonts and audio. It does not pass `mesh3d` or `glb` on, so a package that names
-`Vec3`, `Mesh` or `save_scene_glb` directly declares that library itself. The GLB tool stays a native build because the browser
+GPU windows, Canvas, PNG (`imaging`), and fonts over C shims. It does not pass `mesh3d` or
+`glb` on, so a package that names `Vec3`, `Mesh` or `save_scene_glb` directly declares that
+library itself. The GLB tool stays a native build because the browser
 target has no filesystem.
 
 ---
@@ -111,10 +112,14 @@ There is no `serial.loft` — serialisation is in the entry module.
 [package]
 name    = "moros_map"
 version = "0.1.0"
-loft    = ">=0.8"        # as recovered; expect a bump to current loft
+loft    = ">=2026.11.20261128"
 
 [library]
 entry = "src/moros_map.loft"
+
+[dependencies]
+hex_field = ">=0.1.7"
+hex_grid  = ">=0.1.4"
 ```
 
 ### Key types (`types.loft`)
@@ -248,11 +253,13 @@ pub fn map_empty() -> Map
 pub fn map_to_json(m: Map) -> text
 pub fn map_from_json(json: text) -> Map          // empty Map on parse failure
 
-// Addressing.  map_get_hex returns a Hex (a default one when absent), not an optional.
+// Addressing.  map_get_hex returns a Hex (a default one when absent); map_hex_mut
+// allocates the chunk if absent and returns a mutable place (`&Hex`, @PLN232).
 pub fn map_has_chunk(m: Map, q, r, cy) -> boolean
-pub fn map_ensure_chunk(m: &Map, q, r, cy)
+pub fn map_ensure_chunk(m: Map, q, r, cy)
 pub fn map_get_hex(m: Map, q, r, cy) -> Hex
-pub fn map_set_hex(m: &Map, q, r, cy, h: Hex)
+pub fn map_hex_mut(m: Map, q, r, cy) -> &Hex
+pub fn map_set_hex(m: Map, q, r, cy, h: Hex)
 
 // Paint verbs — mutating, via &Map
 pub fn map_paint_material(m: &Map, q, r, cy, material: integer)
@@ -273,19 +280,20 @@ pub fn routine_remove(m: &Map, npc_id: integer) -> boolean
 pub fn waypoint_add(m: &Map, npc_id: integer, wp: NpcWaypoint) -> boolean
 pub fn waypoint_count(m: Map, npc_id: integer) -> integer
 
-// Geometry + shaping
-pub fn hex_distance(q1, r1, q2, r2) -> integer
+// Geometry + shaping (`hex_distance` re-exported from `hex_grid`)
+pub use hex_grid::hex_distance;
 pub fn lerp_int(a, b, i, n) -> integer
-pub fn slope_path(m: &Map, q1, r1, q2, r2, cy, h_start, h_end)
-pub fn slope_band(m: &Map, q1, r1, q2, r2, cy, h_start, h_end, width)
+pub fn hex_line_at(q1, r1, q2, r2, i, n) -> (integer, integer)
+pub fn slope_path(m: Map, q1, r1, q2, r2, cy, h_start, h_end)
+pub fn slope_band(m: Map, q1, r1, q2, r2, cy, h_start, h_end, width)
 ```
 
 **Two walls entry points exist** (`map_set_wall` by edge index, `map_set_wall_dir` by
 direction) — which of them survives depends on the edge-naming fix in
 [moros#3](https://github.com/jjstwerff/moros/issues/3).
 
-`hex_distance` is lattice math and should not live here at all: that belongs to `hex_grid`,
-which owns it once for every consumer.
+`hex_distance` comes directly from `hex_grid` (`pub use hex_grid::hex_distance;`), which
+owns the odd-r offset lattice metric once for every consumer.
 
 The addressing helpers carry a hard-won detail worth keeping — euclidean division for
 negative coordinates. C-style `%` maps `(-1, 1)` to the wrong cell *silently*, and
@@ -464,17 +472,17 @@ own comments say "flat-top".
 [package]
 name    = "moros_render"
 version = "0.1.0"
-loft    = ">=2026.10.0"   # `use X;` binds only the `X::` qualifier from here on (C98)
+loft    = ">=2026.11.20261128"
 
 [library]
 entry = "src/moros_render.loft"
 
 [dependencies]
 moros_map = { path = "../moros_map" }
-graphics  = ">=0.13.3"     # the registry package — not a path into a checkout
-hex_grid  = ">=0.1.2"
-mesh3d    = ">=0.1.2"      # named directly: graphics does not pass it on
-glb       = ">=0.1.3"
+graphics  = ">=0.14.4"     # the registry package — not a path into a checkout
+hex_grid  = ">=0.1.4"
+mesh3d    = ">=0.1.5"      # named directly: graphics does not pass it on
+glb       = ">=0.1.8"
 ```
 
 ### Public API (`moros_render.loft`)

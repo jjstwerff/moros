@@ -150,15 +150,15 @@ pub fn panel_build(
   hex_q: integer, hex_r: integer, hex_cy: integer,
   altitude: float, fps: integer,
 ) -> Panel {
-  pb_buttons: vector<Button> = [];
-  pb_buttons += [make_button(0, "None",    "1", tools.ts_current == ToolKind.None)];
-  pb_buttons += [make_button(1, "Raise",   "2", tools.ts_current == ToolKind.RaiseHex)];
-  pb_buttons += [make_button(2, "Lower",   "3", tools.ts_current == ToolKind.LowerHex)];
-  pb_buttons += [make_button(3, "Stencil", "4", tools.ts_current == ToolKind.PlaceStencil)];
-  pb_buttons += [make_button(4, "Item",    "5", tools.ts_current == ToolKind.PlaceItem)];
-  pb_buttons += [make_button(5, "Wall",    "6", tools.ts_current == ToolKind.PlaceWall)];
+  buttons: vector<Button> = [];
+  buttons += [make_button(0, "None",    "1", tools.ts_current == ToolKind.None)];
+  buttons += [make_button(1, "Raise",   "2", tools.ts_current == ToolKind.RaiseHex)];
+  buttons += [make_button(2, "Lower",   "3", tools.ts_current == ToolKind.LowerHex)];
+  buttons += [make_button(3, "Stencil", "4", tools.ts_current == ToolKind.PlaceStencil)];
+  buttons += [make_button(4, "Item",    "5", tools.ts_current == ToolKind.PlaceItem)];
+  buttons += [make_button(5, "Wall",    "6", tools.ts_current == ToolKind.PlaceWall)];
 
-  pb_lb = ListBox {
+  list_box = ListBox {
     lb_rect:        list_rect(window_h),
     lb_items:       palette_items_for_tool(tools),
     lb_selected:    current_palette_selection(tools),
@@ -166,16 +166,16 @@ pub fn panel_build(
     lb_item_height: LIST_ITEM_HEIGHT,
   };
 
-  pb_ss = StatusStrip {
+  status = StatusStrip {
     ss_rect: status_rect(window_h),
     ss_text: "q={hex_q} r={hex_r} cy={hex_cy}  y={altitude:4.1}  FPS{fps:3}",
   };
 
   Panel {
     p_rect:    panel_rect(window_w, window_h),
-    p_toolbar: pb_buttons,
-    p_list:    pb_lb,
-    p_status:  pb_ss,
+    p_toolbar: buttons,
+    p_list:    list_box,
+    p_status:  status,
   }
 }
 

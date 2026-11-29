@@ -92,6 +92,18 @@ fn test_twelve_orientations_all_stamp_a_whole_room() {
   }
 }
 
+// Guards H6: composing `stencil_rotate(rot, 1)` six times onto its own binding
+// preserves all cells and edges across every step.
+fn test_chained_stencil_rotate_preserves_contents() {
+  st = map_to_stencil(room(), 0, 0, 0, 3, 3);
+  rot = st;
+  for step in 0..6 {
+    rot = stencil_rotate(rot, 1);
+    assert(hexset_count(rot.sn_cells) == 9, "chained step {step}: lost cells");
+    assert(edgeset_count(rot.sn_edges) == 3, "chained step {step}: lost walls");
+  }
+}
+
 // ── merge modes: Moros policy over the library's stamp ───────────────────
 
 // A target with existing content, so each mode's "leaves alone" half is visible.

@@ -1,22 +1,49 @@
 // Tests for hex geometry, wall direction resolution, and slope operations.
 use moros_map::*;
 
-// ── Hex distance ─────────────────────────────────────────────────
+// ── Hex distance (`hex_grid` odd-r offset metric) ────────────────
 
 fn test_hex_distance_same() {
   assert(hex_distance(5, 7, 5, 7) == 0, "same hex → 0");
 }
 
 fn test_hex_distance_adjacent() {
-  assert(hex_distance(0, 0, 1, 0) == 1, "adjacent q+1");
-  assert(hex_distance(0, 0, 0, 1) == 1, "adjacent r+1");
-  assert(hex_distance(0, 0, 1, -1) == 1, "adjacent q+1,r-1 (diagonal)");
+  assert(hex_distance(0, 0, 1, 0) == 1, "E");
+  assert(hex_distance(0, 0, 0, 1) == 1, "NE of an even row");
+  assert(hex_distance(0, 0, -1, 1) == 1, "NW of an even row");
+  assert(hex_distance(0, 0, 0, -1) == 1, "SE of an even row");
+  assert(hex_distance(0, 0, -1, -1) == 1, "SW of an even row");
+  assert(hex_distance(0, 0, -1, 0) == 1, "W");
+  assert(hex_distance(0, 1, 1, 2) == 1, "NE of an odd row");
+  assert(hex_distance(0, 1, 0, 2) == 1, "NW of an odd row");
 }
 
 fn test_hex_distance_far() {
-  assert(hex_distance(0, 0, 5, 5) == 10, "5,5 → dist 10");
+  assert(hex_distance(0, 0, 1, -1) == 2, "(1,-1) is two odd-r steps");
+  assert(hex_distance(0, 0, 5, 5) == 8, "(5,5) is eight odd-r steps");
   assert(hex_distance(0, 0, 3, 0) == 3, "straight line q");
   assert(hex_distance(0, 0, 0, 4) == 4, "straight line r");
+}
+
+fn test_hex_line_is_connected_in_every_direction() {
+  ends_q: vector<integer> = [5, 5, -3, -1, 0, 7];
+  ends_r: vector<integer> = [5, 6, 2, -6, -7, -3];
+  starts_q: vector<integer> = [0, 0, -3, -4, 2, -2];
+  starts_r: vector<integer> = [0, 1, -3, -1, 3, 4];
+  for k in 0..len(ends_q) {
+    q1 = starts_q[k]; r1 = starts_r[k]; q2 = ends_q[k]; r2 = ends_r[k];
+    d = hex_distance(q1, r1, q2, r2);
+    pq = q1; pr = r1;
+    for i in 0..=d {
+      (q, r) = hex_line_at(q1, r1, q2, r2, i, d);
+      if i > 0 {
+        step = hex_distance(pq, pr, q, r);
+        assert(step == 1, "({q1},{r1})->({q2},{r2}) step {i} jumps {step} cells");
+      }
+      pq = q; pr = r;
+    }
+    assert(pq == q2 && pr == r2, "({q1},{r1})->({q2},{r2}) ends at ({pq},{pr})");
+  }
 }
 
 // ── Wall direction resolution ────────────────────────────────────

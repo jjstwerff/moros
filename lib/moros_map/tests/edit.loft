@@ -15,3 +15,15 @@ fn test_set_hex() {
   assert(got.h_height == 42, "height written");
   assert(got.h_material == 3, "material written");
 }
+
+fn test_hex_mut_writes_in_place() {
+  m = map_empty();
+  map_hex_mut(m, -3, 5, 1).h_material = 7;
+  cell = &map_hex_mut(m, -3, 5, 1);
+  cell.h_height = 19;
+  cell.h_wall_ne = 4;
+  got = map_get_hex(m, -3, 5, 1);
+  assert(got.h_material == 7, "material mutated via place");
+  assert(got.h_height == 19, "height mutated via &map_hex_mut");
+  assert(got.h_wall_ne == 4, "wall_ne mutated via &map_hex_mut");
+}

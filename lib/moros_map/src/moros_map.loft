@@ -6,6 +6,8 @@
 pub use types::*;
 pub use palette::*;
 pub use spawn::*;
+pub use hex_grid::hex_distance;
+use hex_grid::hex_round;
 use hex_field::*;
 
 // Top-level map container. Holds chunks and palette definitions.
@@ -103,6 +105,28 @@ pub fn map_ensure_chunk(m: Map, q: integer, r: integer, cy: integer) {
   m.m_chunks += [build_chunk(cx, cy, cz)];
 }
 
+// Resolve global (q, r, cy) to a mutable Hex place inside `m`,
+// creating the 32x32 chunk first when absent (@PLN232).
+pub fn map_hex_mut(m: Map, q: integer, r: integer, cy: integer) -> &Hex {
+  cx = chunk_idx_32(q);
+  cz = chunk_idx_32(r);
+  hx = hex_idx_32(q);
+  hz = hex_idx_32(r);
+  idx = hx * 32 + hz;
+  ci = -1;
+  for sh_c in m.m_chunks {
+    if sh_c.ck_cx == cx && sh_c.ck_cy == cy && sh_c.ck_cz == cz {
+      ci = sh_c#index;
+      break;
+    }
+  }
+  if ci < 0 {
+    m.m_chunks += [build_chunk(cx, cy, cz)];
+    ci = len(m.m_chunks) - 1;
+  }
+  m.m_chunks[ci]!.ck_hexes[idx]!
+}
+
 // Write a Hex at global coordinates. Creates the chunk if needed.
 pub fn map_set_hex(m: Map, q: integer, r: integer, cy: integer, h: Hex) {
   map_ensure_chunk(m, q, r, cy);
@@ -139,38 +163,32 @@ pub fn map_get_hex(m: Map, q: integer, r: integer, cy: integer) -> Hex {
   Hex {}
 }
 
-// Convenience editors.
+// Convenience editors — mutate directly through `map_hex_mut` (@PLN232).
 
 // Paint a hex's material at (q, r, cy).
 pub fn map_paint_material(m: Map, q: integer, r: integer, cy: integer, material: integer) {
-  cur = map_get_hex(m, q, r, cy);
-  cur.h_material = material;
-  map_set_hex(m, q, r, cy, cur);
+  map_hex_mut(m, q, r, cy).h_material = material;
 }
 
 // Set a hex's height at (q, r, cy).
 pub fn map_set_height(m: Map, q: integer, r: integer, cy: integer, height: integer) {
-  cur = map_get_hex(m, q, r, cy);
-  cur.h_height = height;
-  map_set_hex(m, q, r, cy, cur);
+  map_hex_mut(m, q, r, cy).h_height = height;
 }
 
 // Place an item on a hex (item index + rotation, preserves spawn/waypoint flags).
 pub fn map_place_item(m: Map, q: integer, r: integer, cy: integer, item: integer, rotation: integer) {
-  cur = map_get_hex(m, q, r, cy);
+  cur = &map_hex_mut(m, q, r, cy);
   cur.h_item = item;
   flags = cur.h_item_rotation & ~31;  // preserve bits 5+ (spawn, waypoint)
   cur.h_item_rotation = (rotation & 31) | flags;
-  map_set_hex(m, q, r, cy, cur);
 }
 
 // Set a wall on a hex edge.  edge: 0=N, 1=NE, 2=SE.
 pub fn map_set_wall(m: Map, q: integer, r: integer, cy: integer, edge: integer, wall: integer) {
-  cur = map_get_hex(m, q, r, cy);
+  cur = &map_hex_mut(m, q, r, cy);
   if edge == 0 { cur.h_wall_n = wall; }
   if edge == 1 { cur.h_wall_ne = wall; }
   if edge == 2 { cur.h_wall_se = wall; }
-  map_set_hex(m, q, r, cy, cur);
 }
 
 // ── Spawn point CRUD (Phase 4.10) ─────────────────────────────────
@@ -181,9 +199,8 @@ pub fn map_set_wall(m: Map, q: integer, r: integer, cy: integer, edge: integer, 
 pub fn spawn_add(m: Map, sp: SpawnPoint) {
   m.m_spawn_points += [sp];
   // Flag the hex: bit 5 = spawn, preserve other bits.
-  cur = map_get_hex(m, sp.sp_hex.ha_q, sp.sp_hex.ha_r, sp.sp_hex.ha_cy);
+  cur = &map_hex_mut(m, sp.sp_hex.ha_q, sp.sp_hex.ha_r, sp.sp_hex.ha_cy);
   cur.h_item_rotation = cur.h_item_rotation | 32;
-  map_set_hex(m, sp.sp_hex.ha_q, sp.sp_hex.ha_r, sp.sp_hex.ha_cy, cur);
 }
 
 // Count spawns on the map.
@@ -218,9 +235,8 @@ pub fn spawn_remove(m: Map, q: integer, r: integer, cy: integer, npc_id: integer
   }
   m.m_spawn_points = keepers;
   if removed && remaining_on_hex == 0 {
-    cur = map_get_hex(m, q, r, cy);
+    cur = &map_hex_mut(m, q, r, cy);
     cur.h_item_rotation = cur.h_item_rotation & ~32;
-    map_set_hex(m, q, r, cy, cur);
   }
   removed
 }
@@ -277,9 +293,8 @@ pub fn waypoint_add(m: Map, npc_id: integer, wp: NpcWaypoint) -> boolean {
     }
   }
   if found {
-    cur = map_get_hex(m, wp.wp_hex.ha_q, wp.wp_hex.ha_r, wp.wp_hex.ha_cy);
+    cur = &map_hex_mut(m, wp.wp_hex.ha_q, wp.wp_hex.ha_r, wp.wp_hex.ha_cy);
     cur.h_item_rotation = cur.h_item_rotation | 64;  // bit 6
-    map_set_hex(m, wp.wp_hex.ha_q, wp.wp_hex.ha_r, wp.wp_hex.ha_cy, cur);
   }
   found
 }
@@ -308,20 +323,30 @@ pub fn map_set_wall_dir(m: Map, q: integer, r: integer, cy: integer, dir: intege
 }
 
 // ── Hex-grid geometry (Phase 4.8) ─────────────────────────────────
-
-// Distance between two hexes in axial coordinates (cube-distance).
-pub fn hex_distance(q1: integer, r1: integer, q2: integer, r2: integer) -> integer {
-  dq = abs(q2 - q1);
-  dr = abs(r2 - r1);
-  ds = abs((q2 + r2) - (q1 + r1));
-  max(dq, max(dr, ds))
-}
+//
+// `hex_distance` is re-exported from `hex_grid`, which owns the odd-r offset
+// lattice metric.
 
 // Integer linear interpolation: a + (b - a) * i / n.
 pub fn lerp_int(a: integer, b: integer, i: integer, n: integer) -> integer {
   if n == 0 { return a; }
   // `n == 0` returned above, so the fallback is unreachable.
   a + ((b - a) * i / n ?? 0)
+}
+
+// The `i`-th of `n` steps from (q1,r1) to (q2,r2) in odd-r offset coordinates,
+// interpolated in axial space and rounded with `hex_grid::hex_round` so diagonal
+// paths step between adjacent cells without gaps.
+pub fn hex_line_at(q1: integer, r1: integer, q2: integer, r2: integer,
+                   i: integer, n: integer) -> (integer, integer) {
+  if n == 0 { return (q1, r1); }
+  aq1 = q1 - ((r1 - (r1 & 1)) / 2 ?? 0);
+  aq2 = q2 - ((r2 - (r2 & 1)) / 2 ?? 0);
+  t = (i as float) / (n as float) ?? 0.0;
+  qf = (aq1 as float) + ((aq2 - aq1) as float) * t + 0.000001;
+  rf = (r1 as float) + ((r2 - r1) as float) * t + 0.000002;
+  (raq, rar) = hex_round(qf, rf);
+  (raq + ((rar - (rar & 1)) / 2 ?? 0), rar)
 }
 
 // ── Slope operations (Phase 4.8–4.9) ──────────────────────────────
@@ -336,8 +361,7 @@ pub fn slope_path(m: Map, q1: integer, r1: integer, q2: integer, r2: integer, cy
     return;
   }
   for i in 0..=dist {
-    q = lerp_int(q1, q2, i, dist);
-    r = lerp_int(r1, r2, i, dist);
+    (q, r) = hex_line_at(q1, r1, q2, r2, i, dist);
     h = lerp_int(h_start, h_end, i, dist);
     map_set_height(m, q, r, cy, h);
   }
@@ -355,8 +379,7 @@ pub fn slope_band(m: Map, q1: integer, r1: integer, q2: integer, r2: integer, cy
   }
   half = width / 2;
   for i in 0..=dist {
-    q = lerp_int(q1, q2, i, dist);
-    r = lerp_int(r1, r2, i, dist);
+    (q, r) = hex_line_at(q1, r1, q2, r2, i, dist);
     h = lerp_int(h_start, h_end, i, dist);
     for w in 0..width {
       offset = w - half;
@@ -580,7 +603,7 @@ pub fn stencil_into_map_mode(m: Map, st: Stencil, aq: integer, ar: integer, cy: 
       cr = pr + ir;
       here = hexset_get(sc, cq, cr);
       if hexset_get(cov, cq, cr) {
-        cur = map_get_hex(m, cq, cr, cy);
+        cur = &map_hex_mut(m, cq, cr, cy);
         smat = if here { label_get(sl, cq, cr) } else { 0 };
         shgt = if here { height_get(sz, cq, cr) as integer } else { 0 };
         sitm = if here { layer_get(sy, LAYER_ITEM, cq, cr) } else { 0 };
@@ -608,7 +631,6 @@ pub fn stencil_into_map_mode(m: Map, st: Stencil, aq: integer, ar: integer, cy: 
           cur.h_material = smat; cur.h_item = sitm; cur.h_item_rotation = srot;
           cur.h_wall_n = swn; cur.h_wall_ne = swe; cur.h_wall_se = sws;
         }
-        map_set_hex(m, cq, cr, cy, cur);
       }
     }
   }
