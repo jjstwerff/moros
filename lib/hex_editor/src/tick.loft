@@ -119,8 +119,8 @@ pub struct Walker {
   pub wk_coll: hex_field::EdgeSet,
   pub wk_sf: hex_edge::Surfaces,
   pub wk_rt: hex_way::Track,
-  wk_cq: integer,
-  wk_cr: integer,
+  pub wk_cq: integer,
+  pub wk_cr: integer,
   wk_ctau: integer,
   pub wk_csurf: integer,
   wk_chave: boolean
@@ -140,9 +140,9 @@ pub struct TickOut {
   // THE FIRST TWO — a big clamp count is what a big stroke looks like, while running
   // out of `SLOPE_PASSES` is the stroke handing back a world that breaks its own
   // rules, and the two were indistinguishable because nothing asked.
-  tk_clamped: integer,
-  tk_residual: integer,
-  tk_owed: integer,
+  pub tk_clamped: integer,
+  pub tk_residual: integer,
+  pub tk_owed: integer,
   // The proxy was rebuilt this tick. A driver that keeps its OWN derived set over
   // the same key — the server's camera set is the one — refreshes it on this rather
   // than writing the key out a second time.

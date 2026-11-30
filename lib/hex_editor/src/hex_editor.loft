@@ -1451,7 +1451,7 @@ pub struct Shelter {
   // ⚠ A ROOF PLAN IS FABRIC BY CONSTRUCTION — it is filed by `place_house`. A cell
   // answers `ground_kind_at(…).tr_fabric`, which is the line `A1` already draws
   // between what moves rigidly with a building and what is ground.
-  sh_fabric: boolean,
+  pub sh_fabric: boolean,
   // ⚠ THESE TWO ARE MEASURED, NOT DERIVED, and that is why `shelter_at` leaves them
   // at -1. A clear RADIUS needs a march against the view-blocking edge set, which is
   // the same sweep the boom uses — `cam_free_dist` and its proxy live where the
@@ -1459,8 +1459,8 @@ pub struct Shelter {
   // that already has one. The design put them in this struct so that *every mode
   // reads one query*, and that still holds: the server fills them with
   // `shelter_room` before anything consults the modes.
-  sh_room:   float,       // clear radius before a view-blocking edge, all round; -1 unmeasured
-  sh_back:   float,       // clear distance directly behind the subject; -1 unmeasured
+  pub sh_room:   float,       // clear radius before a view-blocking edge, all round; -1 unmeasured
+  pub sh_back:   float,       // clear distance directly behind the subject; -1 unmeasured
 }
 
 pub fn shelter_at(w: VoxelWorld, roofs: RoofPlans, x: float, z: float,
