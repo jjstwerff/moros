@@ -20,5 +20,5 @@ description = "Articulated rigs over hex_body: an assembly of bodies, the frames
 entry = "src/hex_rig.loft"
 
 [dependencies]
-graphics = ">=0.1"
+graphics = ">=0.14.5"
 hex_body = ">=0.1"

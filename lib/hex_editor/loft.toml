@@ -91,7 +91,7 @@ hex_fit = ">=0.1"
 # callable. Every public name was checked against ours first — the `HEIGHT_SCALE` collision
 # `hex_fit` caused is what that check exists for.
 hex_roof = ">=0.1.4"
-hex_grid  = ">=0.1"
+hex_grid  = ">=0.1.5"
 # ⚠ OURS, BY PATH. A gesture edits a world, so this package cannot stay world-free
 # once it holds gestures. The path is because `hex_voxel` is UNPUBLISHED and lives in
 # this tree — not, any longer, to dodge a name: plan 19 `L6.2` renamed the store from

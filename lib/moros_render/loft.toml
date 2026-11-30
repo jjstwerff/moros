@@ -8,6 +8,6 @@ entry = "src/moros_render.loft"
 
 [dependencies]
 moros_map = { path = "../moros_map" }
-graphics  = ">=0.1"
-hex_grid  = ">=0.1"
+graphics  = ">=0.14.5"
+hex_grid  = ">=0.1.5"
 hex_proj  = { path = "../hex_proj" }

@@ -4,15 +4,15 @@ schema_version = 1
 
 [[package]]
 name = "mesh3d"
-version = "0.1.2"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.2/mesh3d-0.1.2.tar.gz"
-sha256 = "b1929c5f56d5abf5925faad5572cfb02418d15cfe8eb4819c0b8df679915df10"
+version = "0.1.6"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.6/mesh3d-0.1.6.tar.gz"
+sha256 = "8cb5f8436ab04cc80e99f090682deefba6885126d1086b4a75f3f50c3a8f9dd5"
 source = "registry"
 
 [[package]]
 name = "glb"
-version = "0.1.3"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/glb-v0.1.3/glb-0.1.3.tar.gz"
-sha256 = "57ad8d0a0a25caefd65c4819b03c86562c9d5462dabf294c893132c65718160a"
+version = "0.1.9"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/glb-v0.1.9/glb-0.1.9.tar.gz"
+sha256 = "55534a3600db74afa7b591a4c01dde959a3ec619ea9815d725071015f2242c8e"
 source = "registry"
 deps = ["mesh3d"]

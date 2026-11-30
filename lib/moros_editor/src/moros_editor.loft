@@ -282,8 +282,8 @@ pub fn edit_kind_undo(e: EditKind, m: Map) {
 pub struct StencilHex {
   sh_dq:            integer,
   sh_dr:            integer,
-  sh_height:        u16,
-  sh_material:      u8,
+  pub sh_height:        u16,
+  pub sh_material:      u8,
   sh_item:          u8,
   sh_item_rotation: u8,
   sh_wall_nw:        u8,
@@ -293,11 +293,11 @@ pub struct StencilHex {
 
 // A named stamp template.
 pub struct StencilDef {
-  sd_name:     text,
+  pub sd_name:     text,
   sd_category: text,
   sd_origin_q: integer,
   sd_origin_r: integer,
-  sd_hexes:    vector<StencilHex>,
+  pub sd_hexes:    vector<StencilHex>,
 }
 
 // SUPERSEDED by hex_field's stencil mechanism (moros#5).  Renamed, not deleted:
