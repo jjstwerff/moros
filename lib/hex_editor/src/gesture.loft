@@ -6349,8 +6349,8 @@ pub struct OpeningMade {
   pub om_open: Opening,
   pub om_back: boolean = false,   // cut into a niche's BACK — the embrasure
   pub om_kind: integer = 0,       // the profile, after the tens and twenties are read off
-  om_x:    float = 0.0,       // where it landed ON the wall, not where the author stood
-  om_z:    float = 0.0,
+  pub om_x:    float = 0.0,       // where it landed ON the wall, not where the author stood
+  pub om_z:    float = 0.0,
   // ── THE CELL WHOSE EDGES WERE MARKED — plan 22 `S2c` ────────────────────────
   //
   // ⚠ **NOT DERIVED FROM `om_x`/`om_z`, AND THAT IS THE POINT.** A driver rebuilding

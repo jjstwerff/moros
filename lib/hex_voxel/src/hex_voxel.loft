@@ -58,7 +58,7 @@ pub struct StoredHex {
   pub sv_item_rotation: u8,
   pub sv_wall_nw:        u8,
   pub sv_wall_ne:       u8,
-  sv_wall_e:       u8,
+  pub sv_wall_e:       u8,
 }
 
 // A cell is OCCUPIED iff its material is not absence. Index 0 is absence in every

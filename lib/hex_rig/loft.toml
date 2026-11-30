@@ -21,4 +21,4 @@ entry = "src/hex_rig.loft"
 
 [dependencies]
 graphics = ">=0.14.5"
-hex_body = ">=0.1"
+hex_body = ">=0.3.7"

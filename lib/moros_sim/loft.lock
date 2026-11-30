@@ -3,6 +3,13 @@
 schema_version = 1
 
 [[package]]
+name = "hex_body"
+version = "0.3.7"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_body-v0.3.7/hex_body-0.3.7.tar.gz"
+sha256 = "017569051fee9ea7572d7c70c7462cfb726f291378d231905fa853b820d77ab4"
+source = "registry"
+
+[[package]]
 name = "graphics"
 version = "0.14.5"
 url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/graphics-v0.14.5/graphics-0.14.5.tar.gz"
@@ -23,27 +30,6 @@ name = "mesh3d"
 version = "0.1.6"
 url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.6/mesh3d-0.1.6.tar.gz"
 sha256 = "8cb5f8436ab04cc80e99f090682deefba6885126d1086b4a75f3f50c3a8f9dd5"
-source = "registry"
-
-[[package]]
-name = "hex_body"
-version = "0.3.1"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_body-v0.3.1/hex_body-0.3.1.tar.gz"
-sha256 = "01ed675eaace4763c6f8151f70bd5dd40c24d67458ece8e8c5d8720bd9f3bc01"
-source = "registry"
-
-[[package]]
-name = "hex_field"
-version = "0.1.0"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_field-v0.1.0/hex_field-0.1.0.tar.gz"
-sha256 = "b15e31ac9791bf4188911951bd04e5cda3dece15a22af613750a7a8ca66fe7b1"
-source = "registry"
-
-[[package]]
-name = "hex_grid"
-version = "0.1.5"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_grid-v0.1.5/hex_grid-0.1.5.tar.gz"
-sha256 = "28aa9175fe65c008ad60293242513e830bf6b37a18b18c7959b7d09bfbf6d1a9"
 source = "registry"
 
 [[package]]
@@ -90,4 +76,18 @@ name = "imaging"
 version = "0.5.6"
 url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/imaging-v0.5.6/imaging-0.5.6.tar.gz"
 sha256 = "a7e3f402d5ea0e5186e357b549789bd224f9e2cb437aa1c4e605d37c396b41cd"
+source = "registry"
+
+[[package]]
+name = "hex_field"
+version = "0.1.13"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_field-v0.1.13/hex_field-0.1.13.tar.gz"
+sha256 = "5135ae3cc77cd5032e2c36d95dd54917e1c4464b05063d684f3af405e508bf44"
+source = "registry"
+
+[[package]]
+name = "hex_grid"
+version = "0.1.5"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_grid-v0.1.5/hex_grid-0.1.5.tar.gz"
+sha256 = "28aa9175fe65c008ad60293242513e830bf6b37a18b18c7959b7d09bfbf6d1a9"
 source = "registry"

@@ -86,7 +86,7 @@ pub struct Rot {
 // struct and cannot collide across packages, so renaming 119 sites would buy nothing.
 pub struct Xform {
   pub fm_r: Rot,
-  pub fm_x: float, fm_y: float, fm_z: float
+  pub fm_x: float, pub fm_y: float, pub fm_z: float
 }
 
 pub fn rot_id() -> Rot {
