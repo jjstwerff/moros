@@ -155,14 +155,14 @@ pub struct TickOut {
   // A driver marks its dirty region on this, so a flag that meant *the mode is on*
   // would re-mesh a neighbourhood thirty times a second for a world that did not move.
   pub tk_pushed: boolean,
-  tk_pq: integer,
-  tk_pr: integer,
-  tk_pmarks: integer,      // edge bytes the boundary followed with — law L1
+  pub tk_pq: integer,
+  pub tk_pr: integer,
+  pub tk_pmarks: integer,      // edge bytes the boundary followed with — law L1
   // ⚠ **A REFUSAL EVERY TICK IS ONE REFUSAL**, so this carries the sentence and the
   // driver decides how often to say it. `level_warned` is the shape: the stamp reports
   // per footfall and the server speaks once per run.
-  tk_prefused: boolean,
-  tk_psay: text
+  pub tk_prefused: boolean,
+  pub tk_psay: text
 }
 
 // A walker standing at a point, with an empty proxy that the first tick builds.

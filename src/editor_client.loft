@@ -39,6 +39,7 @@
 // WebGL; the port keeps that.
 use web::*;
 use graphics::*;
+use mesh3d;
 // ⚠ THE CLIENT USES THE SERVER'S OWN STORE, which is the whole reason plan 16 is
 // tractable: `hex_voxel` is a library and the client is loft, so the cache is not a
 // second implementation of the model that has to be kept in step. Sharing the code is
@@ -936,7 +937,7 @@ fn mesh_bit(mid: integer) -> integer {
 // would catch — S3 compares `mesh_crc`, which is computed BEFORE either flattening.
 fn install_ground(st: Client, cx: integer, cz: integer, gm: Mesh) {
   gmid = gm::enc_coord(cx, cz) * SURFACES + FIGURE_MAX + 1;
-  gverts = graphics::mesh_to_floats(gm);
+  gverts = mesh3d::mesh_to_floats(gm);
   if len(gverts) < 6 { return; }
   drop_part(st, gmid);
   gvao = graphics::gl_upload_vertices(gverts, 6);
@@ -976,7 +977,7 @@ fn install_ground(st: Client, cx: integer, cz: integer, gm: Mesh) {
 // would otherwise stand for the rest of the session.
 fn install_surface(st: Client, cx: integer, cz: integer, si: integer, sm: Mesh) {
   smid = gm::enc_coord(cx, cz) * SURFACES + FIGURE_MAX + 1 + si;
-  sverts = graphics::mesh_to_floats(sm);
+  sverts = mesh3d::mesh_to_floats(sm);
   drop_part(st, smid);
   if len(sverts) < 6 { return; }
   ssf = hex_mesh::surface_at(si);
@@ -1393,11 +1394,11 @@ fn local_camera(st: Client, a: hex_editor::Author) {
   lc_ground = (hex_editor::terrain_h(lc_q, lc_r, st.cache) as float) * st.cache.w_unit;
   lc_eye = lc_py + hex_cam::eye_height(lc_fig);
   if lc_eye < lc_ground + lc_clear { lc_eye = lc_ground + lc_clear; }
-  st.view = graphics::mat4_look_at(
-    graphics::vec3(lc_px - lc_fx * lc_boom, lc_eye, lc_pz - lc_fz * lc_boom),
-    graphics::vec3(lc_px, lc_py, lc_pz),
-    graphics::vec3(0.0, 1.0, 0.0)).m;
-  st.proj = graphics::mat4_perspective(LOCAL_FOV * PI / 180.0,
+  st.view = mesh3d::mat4_look_at(
+    mesh3d::vec3(lc_px - lc_fx * lc_boom, lc_eye, lc_pz - lc_fz * lc_boom),
+    mesh3d::vec3(lc_px, lc_py, lc_pz),
+    mesh3d::vec3(0.0, 1.0, 0.0)).m;
+  st.proj = mesh3d::mat4_perspective(LOCAL_FOV * PI / 180.0,
                                        (st.win_w as float) / (st.win_h as float),
                                        LOCAL_NEAR, LOCAL_FAR).m;
   st.has_cam = true;
@@ -1442,7 +1443,7 @@ fn local_camera(st: Client, a: hex_editor::Author) {
 // instruments one layer down.
 fn local_surfaces(st: Client, sess: hex_editor::EditSession,
                   a: hex_editor::Author) -> integer {
-  (lg_q, lg_r) = hex_editor::px_to_hex(a.au_x, a.au_z);
+  (lg_q, lg_r) = hex_grid::px_to_hex(a.au_x, a.au_z);
   lg_cx = hex_mesh::mesh_tile_of(lg_q);
   lg_cz = hex_mesh::mesh_tile_of(lg_r);
   lg_n = 0;
@@ -1462,12 +1463,12 @@ fn local_surfaces(st: Client, sess: hex_editor::EditSession,
                      hex_mesh::chunk_mesh_slot(lg_ms, 0));
       for lg_si in 1..SURFACES {
         lg_m = hex_mesh::chunk_mesh_slot(lg_ms, lg_si);
-        lg_f = len(graphics::mesh_to_floats(lg_m));
+        lg_f = len(mesh3d::mesh_to_floats(lg_m));
         lg_n = lg_n + lg_f;
         if lg_f >= 6 { lg_drawn[lg_si] = 1; }
         install_surface(st, lg_cx + lg_dx, lg_cz + lg_dz, lg_si, lg_m);
       }
-      lg_g = len(graphics::mesh_to_floats(hex_mesh::chunk_mesh_slot(lg_ms, 0)));
+      lg_g = len(mesh3d::mesh_to_floats(hex_mesh::chunk_mesh_slot(lg_ms, 0)));
       lg_n = lg_n + lg_g;
       if lg_g >= 6 { lg_drawn[0] = 1; }
     }
