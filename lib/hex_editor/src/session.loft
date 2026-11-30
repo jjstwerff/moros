@@ -666,7 +666,7 @@ pub struct AnnexMade {
   pub ax_walls: integer = 0,       // annex wall runs, after the rebuild
   pub ax_boxes: integer = 0,       // annexes in the session, after the append
   pub ax_q: integer = 0, pub ax_r: integer = 0,
-  ax_pad: integer = 0,
+  pub ax_pad: integer = 0,
 }
 
 // `37:` — hang the volume that is chosen on whatever the author is standing at.
@@ -870,7 +870,7 @@ pub const SLAB_PAD = 13;
 pub struct SlabLaid {
   sb_ok:   boolean,
   pub sb_say:  text = "",           // the sentence, refusal and success alike
-  sb_slab: Slab = Slab {},
+  pub sb_slab: Slab = Slab {},
   pub sb_n:    integer = 0,         // slabs in the session, after the append
   pub sb_q: integer = 0, pub sb_r: integer = 0,
   pub sb_pad:  integer = 0,         // how far around it the picture is stale

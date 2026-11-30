@@ -1847,8 +1847,8 @@ pub struct StoreyMade {
   sy_dir:   integer = 0,
   pub sy_cells: integer = 0,        // cells the disc covered, or the refusal code
   pub sy_stair: integer = 0,        // treads cut, or the stair's own refusal code
-  sy_why:   text = "",          // whichever refusal fired
-  sy_q: integer = 0, sy_r: integer = 0,
+  pub sy_why:   text = "",          // whichever refusal fired
+  pub sy_q: integer = 0, pub sy_r: integer = 0,
   pub sy_pad:   integer = 0,        // how far around it the picture is stale
 }
 

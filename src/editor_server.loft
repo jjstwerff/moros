@@ -3447,6 +3447,1661 @@ fn probe_fit() {
   }
 }
 
+// The `MSG_SAVE` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_save(ev: WsEvent, srv: Server, wld: VoxelWorld, sess: EditSession, wk: Walker, cam_mode: integer, in_part: boolean, roading: boolean, tracing: boolean, world_name: text, part_name_in: text, part_sig0_in: text, part_tau0_in: integer) -> (text, text, integer) {
+  part_name = part_name_in;
+  part_sig0 = part_sig0_in;
+  part_tau0 = part_tau0_in;
+  // ⚠ THE ONE GESTURE THAT CAN LOSE SOMETHING WHILE A PART IS OPEN, so its
+  // guard comes with the mode rather than with the fence (`A7.3b`). In part
+  // mode `wld` IS the part, and `8:<world name>` would write four chunks of
+  // cottage over the world file of that name — data loss on disk, from a
+  // message that looks like the save you meant. Everything else part mode
+  // can reach is in memory and goes when the mode closes.
+  //
+  // A part's own save is `A7.3c`; until it exists the honest answer is that
+  // there is no save here, said out loud rather than done quietly.
+  if in_part {
+    // ── THE PART'S OWN SAVE — plan 17 `A7.3c` ──────────────────────
+    //
+    // ⚠ §P2: A PART IS SAVED THE WAY A WORLD IS SAVED, BECAUSE IT IS ONE.
+    // So this is not a second message — the MODE decides the root, which
+    // is the same rule that already decides where a raise lands. One rule
+    // for *which store am I touching* beats two, and the cost is stated:
+    // a client that saves without checking the mode writes a part.
+    //
+    // ⚠ AND THE SECTIONS COME ALONG BECAUSE THEY ARE IN THE STORE, not
+    // because anything here carries them. `PART`, `ANCH`, `SOCK`, `FITS`,
+    // `INST` and `MESH` live in `w_sections` and `world_save` writes them;
+    // every gesture this editor has writes CELLS. That is the claim
+    // `lib/hex_part/tests/save_edit.loft` pins, with a dropped section and
+    // a changed byte as its controls — a part that saved its cells
+    // perfectly and lost its name would still round-trip every cell.
+    //
+    // An empty payload saves over the part that is open; a name saves
+    // under that name and keeps editing it, which is what makes a part
+    // that did not exist before possible (`A7.3e`).
+    sv_name = part_name;
+    if ev.payload != "" { sv_name = ev.payload; }
+    // ⚠ AND THE FENCE IS NOW ABOUT MORE THAN `..` — plan 17 `A7.3e`.
+    // `8:a/b/c` used to be accepted: the file landed on disk, the save
+    // reported success, and `part_list` walks ONE level — so the part was
+    // in the library and never in the catalogue, placeable by nothing.
+    // `hex_part::part_name_ok` is the inverse of the lister, with the
+    // tests that write a file and then ask it.
+    sv_nmc = hex_part::part_name_ok(sv_name);
+    if sv_nmc.nk_code != hex_part::PN_OK {
+      srv.send_to(ev.cid, "S:part save refused — {sv_nmc.nk_why}");
+      println("editor: part save refused — {sv_nmc.nk_why}");
+    } else {
+      // ⚠ `OWNER_ANY`, AND THE OWNER GUARD IS DEFERRED WITH A NUMBER.
+      // `X2` looked like exactly this case — a box running a human
+      // session, a gate suite and more than one agent, where two
+      // processes writing one part file corrupts rather than errors — so
+      // this was `world_save_as(…, port)` first. Measured, it costs the
+      // property `make parts` rests on: the owner is a field IN the file,
+      // so stamping it rewrites the bytes of a part nobody edited, and
+      // opening `house/cottage` and saving it would leave a diff that
+      // `make parts` then reverts. The null-edit gate caught it on its
+      // first run. A guard that dirties a committed file to protect it is
+      // the wrong trade at this size; it wants the save to know whether
+      // anything was authored, which is `A7.3d`'s neighbourhood.
+      // ── §P8's *"checked on save"*, at last — plan 17 `A7.3d`, and it
+      // is what closes `A3.4`.
+      //
+      // ⚠ BEFORE THE WRITE, WHICH IS THE WHOLE POINT. A refusal that
+      // rolled a bad file back would already have replaced a good one,
+      // and any failure in the middle leaves the library holding the
+      // thing the check refused. So the candidate is judged in memory
+      // and the file is never opened.
+      //
+      // ⚠ AND ABOUT THE NAME IT IS ABOUT TO TAKE, not the name it came
+      // from. `part_cycle` walks what is ON DISK — the version this save
+      // is replacing — so it cannot see the cycle a SAVE-AS creates.
+      // `part_cycle_of` seeds the path with `sv_name`, which is the one
+      // element of context that separates *are its references sound*
+      // from *would this be a part that contains itself*.
+      //
+      // ⚠ REACHABLE TODAY, WITH NO INSTANCE GESTURE: open a frame and
+      // save it under the name of one of its own leaves.
+      sv_inst = part_instances(wld);
+      // ⚠ AND THE BINDINGS TOO — plan 17 `A7.3f3`. A binding is the second
+      // kind of edge in the same graph, and the walk followed only the
+      // first for as long as nothing could author one. Measured: a part
+      // bound into its own socket answered CY_OK and reached the renderer
+      // as a DEPTH overflow.
+      sv_bind = hex_part::part_bindings(wld);
+      sv_cyc = hex_part::part_cycle_of(parts_root(), sv_name, sv_inst.ir_items,
+                                       sv_bind.br_items);
+      sv_mesh = hex_part::part_mesh_loads(parts_root(), wld);
+      // ⚠ AND THE WALL PROFILE'S SURFACE, WHICH `hex_part` CANNOT JUDGE —
+      // plan 17 `A8.8`, §P9.13. The list is `hex_mesh::surfaces()` and
+      // `hex_mesh` -> `hex_editor` -> `hex_part`, so a check inside the
+      // part package closes a dependency cycle. Here the list is in
+      // scope, and here is where an author is still holding the part —
+      // `part_mesh_loads`' own bargain for a dangling `.glb`, reached
+      // from the other direction. The mesher's fallback for a name it
+      // cannot route is `wall`, which is the only honest thing an
+      // unrouted name can become; this is what stops one being SAVED.
+      sv_wall = hex_part::part_wall(wld);
+      sv_wsurf = sv_wall.wr_wall.wa_surface;
+      sv_wbad = false;
+      if sv_wall.wr_code == hex_part::MR_OK && sv_wsurf != "" {
+        sv_wbad = hex_mesh::surface_index(sv_wsurf) < 0;
+      }
+      // ⚠ AND THE OPENING PROFILE'S KIND, for the WALL surface's reason —
+      // `A8.9`, §P9.14. `OP_ROUND` is `hex_editor`'s and `hex_part` cannot
+      // see it without closing a cycle, so the word is judged here.
+      sv_open = hex_part::part_open(wld);
+      sv_okind = sv_open.or_open.po_kind;
+      sv_obad = false;
+      sv_ospring = false;
+      if sv_open.or_code == hex_part::MR_OK {
+        sv_obad = hex_mesh::opening_kind_index(sv_okind) < 0;
+        // ⚠ A CURVED HEAD WITH NO SPRINGING IS A FLAT ONE WEARING ITS NAME.
+        // `opening_cuts` only strikes an arc when `op_spring >= 0`, so this
+        // would save clean, draw square, and leave its author looking for a
+        // renderer bug. `circle` too: it derives its centre from the
+        // springing, so without one it is a rectangle called an oculus.
+        if !sv_obad && sv_okind != "" && sv_okind != "flat"
+           && sv_open.or_open.po_spring <= 0 { sv_ospring = true; }
+      }
+      if sv_inst.ir_code == MR_MALFORMED {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' has a damaged "
+                          + "INST section: {sv_inst.ir_why}");
+        println("editor: part save refused — '{sv_name}' INST: {sv_inst.ir_why}");
+      } else if sv_cyc.cc_code != hex_part::CY_OK {
+        // The chain, never *"this part contains itself"* — §P8's own rule,
+        // because in a library of two hundred the author needs to know
+        // which reference to cut.
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' ({sv_cyc.cc_code}) "
+                          + "{sv_cyc.cc_why}");
+        println("editor: part save refused — '{sv_name}' ({sv_cyc.cc_code}) {sv_cyc.cc_why}");
+      // ⚠ `MC_NONE` IS NOT A FAULT. Most parts name no mesh at all, and a
+      // check that refused them would refuse the whole cell family.
+      } else if sv_wall.wr_code == MR_MALFORMED {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' has a damaged "
+                          + "WALL section: {sv_wall.wr_why}");
+        println("editor: part save refused — '{sv_name}' WALL: {sv_wall.wr_why}");
+      } else if sv_open.or_code == MR_MALFORMED {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' has a damaged "
+                          + "OPEN section: {sv_open.or_why}");
+        println("editor: part save refused — '{sv_name}' OPEN: {sv_open.or_why}");
+      } else if sv_obad {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' cuts its doorways "
+                          + "'{sv_okind}', which is not a head profile: "
+                          + "flat round pointed segment circle");
+        println("editor: part save refused — '{sv_name}' head kind '{sv_okind}'");
+      } else if sv_ospring {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' asks for a "
+                          + "'{sv_okind}' head and states no springing, which "
+                          + "draws as a flat one");
+        println("editor: part save refused — '{sv_name}' '{sv_okind}' with no spring");
+      } else if sv_wbad {
+        // ⚠ THE SIX ARE NAMED IN THE REFUSAL. A part reaches this by being
+        // hand-edited or written by something else, and its author needs
+        // the spellings rather than the fact that theirs is not one.
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' draws its walls in "
+                          + "'{sv_wsurf}', which is not a surface a panel can be "
+                          + "routed into: tree roof wall floor frame soffit");
+        println("editor: part save refused — '{sv_name}' wall surface '{sv_wsurf}'");
+      } else if sv_mesh.mc_code != hex_part::MC_OK
+             && sv_mesh.mc_code != hex_part::MC_NONE {
+        // ⚠ THE OTHER HALF OF `A3.4`, and until now `part_mesh_loads` was
+        // called by `make parts` and by nothing at load time. A library
+        // shipping a part whose `.glb` went away is caught here, which is
+        // the only place an author is still holding it.
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' names a mesh that "
+                          + "will not load ({sv_mesh.mc_code}) {sv_mesh.mc_why}");
+        println("editor: part save refused — '{sv_name}' mesh ({sv_mesh.mc_code}) "
+              + "{sv_mesh.mc_why}");
+      } else if sv_mesh.mc_code == hex_part::MC_OK
+             && skin_check(wld).kc_code == hex_part::KC_SHORT {
+        // ── ⚠ A RETURNED SKIN MUST COVER THE BLOCKOUT — `A8.7`, §P9.11 ──
+        //
+        // The part names a mesh AND has cells: the cells are what can be
+        // struck and the mesh is what can be seen, so the hitbox has to stay
+        // inside the silhouette. ⚠ **Growth is not checked, and that is the
+        // rule rather than a gap** — §P9.11 replaced §P9.5's *matches the
+        // exported extents* precisely because cloth, hair and capes are
+        // supposed to reach past the hitbox.
+        //
+        // ⚠ AND IT IS REFUSED, NEVER RESCALED. Scaling the skin to cover the
+        // cells would move the one thing §P9.11 says may never move, and do
+        // it silently.
+        sv_fit = skin_check(wld);
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}': {sv_fit.kc_why}");
+        println("editor: part save refused — '{sv_name}' skin {sv_fit.kc_why}");
+      } else {
+      // ── A NEW FAMILY IS A THING AN AUTHOR MAKES — plan 17 `A7.3e` ──
+      //
+      // ⚠ AND WITHOUT THIS THE SAVE LIED. `file(path)` on a path whose
+      // directory is missing hands back a usable handle, every write goes
+      // to stderr as `file open error … (os error 2)`, and `world_save`
+      // returned `WS_OK` — so `8:newfam/thing` answered *"saved — 1
+      // chunks, 2 sections"*, renamed the subject line and re-anchored the
+      // edit clock over a file that was never created. `hex_voxel` now
+      // answers `WS_IO` (it compares the file's length against the
+      // format's own `SZ_*`), and the directory is made here, because
+      // *which directories exist* is the consumer's business and *did the
+      // bytes land* is the library's.
+      //
+      // ⚠ IT IS `mkdir_all` AND NOT A REFUSAL. The acceptance test for
+      // this whole plan is *a house authored end-to-end without touching
+      // loft*; sending the author to a shell to make `house/` is exactly
+      // the seam that fails. The name fence above is what keeps this from
+      // scattering directories: at most one level, and never `..`.
+      sv_dir = hex_part::part_dir(parts_root(), sv_name);
+      sv_mk = mkdir_all(sv_dir);
+      if !sv_mk.ok() {
+        srv.send_to(ev.cid, "S:part save refused — cannot make the family "
+                          + "directory for '{sv_name}'");
+        println("editor: part save refused — mkdir failed for '{sv_name}'");
+      } else {
+      // ── THE NEW PART TAKES THE NEW HANDLE'S LEAF AS ITS NAME ────────
+      //
+      // ⚠ A SAVE-AS USED TO CARRY THE ANCESTOR'S `PART.name`, so
+      // `house/cottage` saved as `house/annexe` announced itself as
+      // *'cottage'* at every placement and both rows of the catalogue
+      // claimed one name. §C2 says a name is unique per kind and that an
+      // unnamed thing gets one that is honest about being generated; the
+      // leaf of the handle the author just typed is exactly that.
+      //
+      // ⚠ ONLY WHEN THE HANDLE MOVED, which is what keeps `A7.3c`'s null
+      // edit byte-identical: `8:` over the part that is open changes
+      // nothing, so it writes nothing.
+      // ⚠ AND ONLY WHEN THERE IS A `PART` SECTION TO EDIT. A part without
+      // one has no kind either, and inventing a kind to carry a name would
+      // be the server composing content — `place_part` already falls back
+      // to the handle for exactly this case.
+      sv_renamed = false;
+      sv_was = "";
+      sv_pm = part_meta(wld);
+      if sv_name != part_name && sv_pm.mr_code == MR_OK {
+        sv_was = sv_pm.mr_meta.pm_name;
+        sv_renamed = true;
+        part_set_meta(wld, hex_part::PartMeta { pm_kind: sv_pm.mr_meta.pm_kind,
+                                                pm_name: sv_name.basename(),
+                                                pm_desc: sv_pm.mr_meta.pm_desc });
+      }
+      sv_code = world_save(wld, part_path(sv_name), []);
+      // ⚠ A SAVE THAT DID NOT HAPPEN LEAVES THE PART AS IT WAS FOUND,
+      // which is `A7.3d`'s rule extended past the checks to the write. The
+      // edit CLOCK does not come back — it is monotonic on purpose — so a
+      // failed save-as reports the rename as work discarded, which is the
+      // honest direction to be wrong in.
+      if sv_code != WS_OK && sv_renamed {
+        part_set_meta(wld, hex_part::PartMeta { pm_kind: sv_pm.mr_meta.pm_kind,
+                                                pm_name: sv_was,
+                                                pm_desc: sv_pm.mr_meta.pm_desc });
+      }
+      if sv_code == WS_CONCURRENT {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' was last written "
+                          + "by another editor (code {sv_code})");
+        println("editor: part save refused — '{sv_name}' held by another writer");
+      } else if sv_code == WS_IO {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' did not reach the "
+                          + "disk; nothing was written (code {sv_code})");
+        println("editor: part save refused — '{sv_name}' never reached the disk");
+      } else if sv_code != WS_OK {
+        srv.send_to(ev.cid, "S:part save refused — '{sv_name}' (code {sv_code})");
+        println("editor: part save refused — '{sv_name}' (code {sv_code})");
+      } else {
+        // ⚠ THE CLOCK IS RE-ANCHORED HERE, so a close after a save reports
+        // what was discarded SINCE the save rather than since the open. The
+        // number is the whole honesty of the close message; measured from
+        // the wrong point it would announce throwing away work that is on
+        // disk.
+        part_name = sv_name;
+        part_tau0 = wld.w_tau;
+        part_sig0 = hex_voxel::world_sections_key(wld);
+        srv.broadcast(hud_wire(in_part, world_name, part_name, cam_mode,
+                               wk.wk_levelling, roading, tracing,
+                             hex_editor::open_kind_here(sess, wld, wk.wk_x, wk.wk_z)));
+        srv.send_to(ev.cid, "S:part '{sv_name}' saved — {len(wld.w_chunks)} chunks, "
+                          + "{len(wld.w_sections)} sections");
+        println("editor: part '{sv_name}' saved — {len(wld.w_chunks)} chunks, "
+              + "{len(wld.w_sections)} sections");
+      }
+      }
+      }
+    }
+  } else {
+    scode = world_save(wld, world_path(ev.payload), []);
+    nch = len(wld.w_chunks);
+    if scode == 0 { world_name = ev.payload; }
+    srv.send_to(ev.cid, "S:saved {nch} chunks to {ev.payload} (code {scode})");
+    srv.broadcast(hud_wire(in_part, world_name, part_name, cam_mode, wk.wk_levelling, roading, tracing,
+                             hex_editor::open_kind_here(sess, wld, wk.wk_x, wk.wk_z)));
+    println("editor: saved {nch} chunks -> {ev.payload} (code {scode})");
+  }
+  (part_name, part_sig0, part_tau0)
+}
+
+// The `MSG_BIND` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_bind(ev: WsEvent, srv: Server, wld: VoxelWorld, dirty: DirtySet, in_part: boolean, part_name: text) {
+  // ── THE BIND GESTURE — plan 17 `A7.3f3` ─────────────────────────────
+  if !in_part {
+    srv.send_to(ev.cid, "S:bind refused — not editing a part; open one with 44:");
+  } else {
+    bg_c1 = ev.payload.find(",");
+    if bg_c1 == null {
+      srv.send_to(ev.cid, "S:bind refused — say <instance>,<socket>,<part>");
+    } else {
+      bg_itxt = ev.payload[..bg_c1];
+      bg_rest = ev.payload[bg_c1 + 1..];
+      bg_c2 = bg_rest.find(",");
+      bg_sock = bg_rest;
+      bg_part = "";
+      if bg_c2 != null {
+        bg_sock = bg_rest[..bg_c2];
+        // ⚠ THE TAIL, AND NOT A THIRD SPLIT. A part handle may contain a
+        // comma, so everything after the second one is the handle.
+        bg_part = bg_rest[bg_c2 + 1..];
+      }
+      bg_i = bg_itxt.trim() as integer?;
+      bg_ir = hex_part::part_instances(wld);
+      bg_insts = bg_ir.ir_items;
+      bg_br = hex_part::part_bindings(wld);
+      if bg_i == null {
+        srv.send_to(ev.cid, "S:bind refused — '{bg_itxt}' is not an instance number");
+      } else if bg_i < 0 || bg_i >= len(bg_insts) {
+        srv.send_to(ev.cid, "S:bind refused — '{part_name}' has {len(bg_insts)} "
+                          + "instances, so there is no {bg_i}");
+      } else if bg_sock == "" {
+        srv.send_to(ev.cid, "S:bind refused — a binding needs a socket name");
+      } else if bg_br.br_code == MR_MALFORMED {
+        srv.send_to(ev.cid, "S:bind refused — '{part_name}' has a damaged BIND "
+                          + "section: {bg_br.br_why}");
+      } else {
+        bg_inst = bg_insts[bg_i] ?? hex_part::PartInst {};
+        bg_frame = bg_inst.pi_part;
+        // The list this gesture would write: every binding that is not
+        // this (instance, socket), plus the new one if there is a part.
+        bg_next: vector<hex_part::Binding> = [];
+        bg_had = false;
+        for bg_old in bg_br.br_items {
+          if bg_old.bd_inst == bg_i && bg_old.bd_socket == bg_sock {
+            bg_had = true;
+          } else {
+            bg_next += [bg_old];
+          }
+        }
+        if bg_part == "" {
+          // ── THE UNBIND ────────────────────────────────────────────
+          if !bg_had {
+            srv.send_to(ev.cid, "S:bind refused — instance {bg_i} has nothing "
+                              + "in '{bg_sock}' to take out");
+          } else {
+            bg_w = hex_part::part_set_bindings(wld, bg_next);
+            if bg_w.bw_code != hex_part::BD_OK {
+              srv.send_to(ev.cid, "S:bind refused — ({bg_w.bw_code}) {bg_w.bw_why}");
+            } else {
+              mark_dirty(dirty, bg_inst.pi_q, bg_inst.pi_r, STENCIL_R + 2);
+              srv.send_to(ev.cid, "S:unbound '{bg_sock}' of instance {bg_i} "
+                                + "— {len(bg_next)} bindings left");
+              println("editor: unbound '{bg_sock}' of instance {bg_i} in "
+                    + "'{part_name}'");
+            }
+          }
+        } else {
+          // ── THE BIND, AND THE SWAP ────────────────────────────────
+          //
+          // ⚠ `socket_for_binding` AND NOT `socket_named` HERE, which is
+          // the other half of `A7.3f2`'s finding: this call HAS a
+          // candidate, so the question really is *may this go in that* —
+          // and `A4.2`'s `socket_fit` is what answers it. Its four
+          // refusals reach an author for the first time.
+          bg_cand = hex_part::Binding { bd_inst: bg_i, bd_socket: bg_sock,
+                                        bd_part: bg_part, bd_open: 0.0 };
+          bg_at = hex_part::socket_for_binding(parts_root(), bg_frame, bg_cand);
+          if bg_at.sa_code != hex_part::SA_OK {
+            srv.send_to(ev.cid, "S:bind refused — ({bg_at.sa_code}) {bg_at.sa_why}");
+            println("editor: bind refused — ({bg_at.sa_code}) {bg_at.sa_why}");
+          } else {
+            // ⚠ §P8 ON THE GESTURE, over the candidate LIST — a binding is
+            // the second kind of edge, and one that closes a loop is a
+            // cycle the renderer would otherwise meet as a depth overflow.
+            bg_try = bg_next;
+            bg_try += [bg_cand];
+            bg_cyc = hex_part::part_cycle_of(parts_root(), part_name,
+                                             bg_insts, bg_try);
+            if bg_cyc.cc_code != hex_part::CY_OK {
+              srv.send_to(ev.cid, "S:bind refused — ({bg_cyc.cc_code}) "
+                                + "{bg_cyc.cc_why}");
+              println("editor: bind refused — ({bg_cyc.cc_code}) {bg_cyc.cc_why}");
+            } else {
+              bg_w = hex_part::part_set_bindings(wld, bg_try);
+              if bg_w.bw_code != hex_part::BD_OK {
+                srv.send_to(ev.cid, "S:bind refused — ({bg_w.bw_code}) {bg_w.bw_why}");
+              } else {
+                mark_dirty(dirty, bg_inst.pi_q, bg_inst.pi_r, STENCIL_R + 2);
+                bg_verb = "bound";
+                if bg_had { bg_verb = "swapped"; }
+                srv.send_to(ev.cid, "S:{bg_verb} '{bg_part}' into '{bg_sock}' of "
+                                  + "instance {bg_i} '{bg_frame}' "
+                                  + "({hex_part::socket_class(bg_at.sa_socket)})");
+                println("editor: {bg_verb} '{bg_part}' into '{bg_sock}' of "
+                      + "instance {bg_i} in '{part_name}'");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// The `MSG_SOCKETS` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_sockets(ev: WsEvent, srv: Server, wld: VoxelWorld, in_part: boolean, part_name: text) {
+  // ── THE JOINTS, READ BACK — plan 17 `A7.3f2` ────────────────────────
+  //
+  // ⚠ ONE RECORD PER LINE, AND NEVER A SEPARATOR THE PAYLOAD MAY CARRY. A
+  // part is addressed by its catalogue handle, which is a FILE PATH, and a
+  // file name may hold a comma — `inst.loft` puts the handle last in its
+  // own record for exactly that reason. So a list of handles joined by
+  // anything is a list that mis-splits on the day somebody names a part
+  // `oak,2/leaf`; a line each cannot.
+  //
+  // ⚠ AND IT IS PART MODE ONLY, because the question is about the part
+  // being edited. Out here there is no frame to ask about, and answering
+  // with the world's non-existent sockets would be a message inventing its
+  // own subject.
+  if !in_part {
+    srv.send_to(ev.cid, "S:sockets refused — not editing a part; open one with 44:");
+  } else if ev.payload == "" {
+    // ── FORM ONE: what this part offers, and what it goes into ────────
+    sk_read = hex_part::part_sockets(wld);
+    if sk_read.sr_code == MR_MALFORMED {
+      srv.send_to(ev.cid, "S:sockets refused — '{part_name}' has a damaged "
+                        + "SOCK section: {sk_read.sr_why}");
+    } else {
+      sk_items = sk_read.sr_items;
+      srv.send_to(ev.cid, "S:sockets of '{part_name}' = {len(sk_items)}");
+      for sk_one in sk_items {
+        // ⚠ THE FILE'S OWN SPELLING, from the library's own function. A
+        // second rendering of a socket here is the two-spellings trap
+        // `part_file` was moved to `catalogue.loft` to end.
+        srv.send_to(ev.cid, "S:{hex_part::sock_text(sk_one)}");
+      }
+      // ⚠ `FITS` IS ONE OR NONE, never a list — `A4.1`'s rule, and the
+      // absence is said rather than left to be inferred from silence.
+      fi_read = hex_part::part_fits(wld);
+      if fi_read.fr_code == MR_OK {
+        srv.send_to(ev.cid, "S:fits {hex_part::fits_class(fi_read.fr_fits)}");
+      } else {
+        srv.send_to(ev.cid, "S:fits nothing — '{part_name}' declares no FITS");
+      }
+    }
+  } else {
+    // ── FORMS TWO AND THREE — about an INSTANCE of this part ──────────
+    sq_comma = ev.payload.find(",");
+    sq_itxt = ev.payload;
+    sq_name = "";
+    if sq_comma != null {
+      sq_itxt = ev.payload[..sq_comma];
+      sq_name = ev.payload[sq_comma + 1..];
+    }
+    sq_i = sq_itxt.trim() as integer?;
+    sq_ir = hex_part::part_instances(wld);
+    sq_items = sq_ir.ir_items;
+    if sq_i == null {
+      srv.send_to(ev.cid, "S:sockets refused — '{sq_itxt}' is not an instance number");
+    } else if sq_i < 0 || sq_i >= len(sq_items) {
+      // ⚠ THE COUNT, NOT JUST A REFUSAL. `no instance 4` on a part with
+      // two of them is unactionable; the number of instances is the one
+      // fact that makes it actionable, and it is `A4.3`'s rule for a
+      // misspelled socket applied to an index.
+      srv.send_to(ev.cid, "S:sockets refused — '{part_name}' has "
+                        + "{len(sq_items)} instances, so there is no {sq_i}");
+    } else {
+      sq_inst = sq_items[sq_i] ?? hex_part::PartInst {};
+      if sq_name == "" {
+        // FORM TWO — list what that instance's part offers.
+        sq_ld = world_load(hex_part::part_file(parts_root(), sq_inst.pi_part));
+        if sq_ld.wl_code != WL_OK {
+          srv.send_to(ev.cid, "S:sockets refused — instance {sq_i} names "
+                            + "'{sq_inst.pi_part}', which does not load "
+                            + "({sq_ld.wl_code})");
+        } else {
+          sq_own = sq_ld.wl_world;
+          sq_sk = hex_part::part_sockets(sq_own);
+          if sq_sk.sr_code == MR_MALFORMED {
+            srv.send_to(ev.cid, "S:sockets refused — '{sq_inst.pi_part}': "
+                              + "{sq_sk.sr_why}");
+          } else {
+            sq_list = sq_sk.sr_items;
+            srv.send_to(ev.cid, "S:sockets of instance {sq_i} "
+                              + "'{sq_inst.pi_part}' = {len(sq_list)}");
+            for sq_one in sq_list {
+              srv.send_to(ev.cid, "S:{hex_part::sock_text(sq_one)}");
+            }
+          }
+        }
+      } else {
+      // ⚠ `socket_named` AND NOT `socket_for_binding`, AND THE DIFFERENCE
+      // COST AN HOUR. The binding check answers TWO questions in one pass —
+      // *does this part offer that socket* and *may this other part go in
+      // it* — so asking it with no candidate returns `'' is not in <root>`,
+      // which reads as *the framing part is missing* and is really *the
+      // candidate is nothing*. The library was right; the premise was not,
+      // which is `A7.3d`'s finding at a second site. The lookup half is its
+      // own function now, so there is still one place a socket is found by
+      // name and one spelling of the refusal that lists what is offered.
+      sq_handle = sq_inst.pi_part;
+      sq_at = hex_part::socket_named(parts_root(), sq_handle, sq_name);
+      if sq_at.sa_code == hex_part::SA_NOSOCKET {
+        // ⚠ THE REFUSAL LISTS WHAT IS ON OFFER — `A4.3`'s finding, and the
+        // library already composes that sentence, so it is passed through
+        // rather than rebuilt here.
+        srv.send_to(ev.cid, "S:sockets refused — {sq_at.sa_why}");
+      } else if sq_at.sa_code == hex_part::SA_MISSING
+             || sq_at.sa_code == hex_part::SA_BROKEN {
+        srv.send_to(ev.cid, "S:sockets refused — ({sq_at.sa_code}) {sq_at.sa_why}");
+      } else {
+        // FORM THREE — what fits it. ⚠ `A4.2`'s `parts_for_socket` FINALLY
+        // GETS A CONSUMER: built and tested at `A4.2`, called by nothing
+        // until this line. Exact and complete rather than near and ranked —
+        // a size class is NOMINAL, so *the nearest leaf that fits* presumes
+        // an ordering the design does not have.
+        sq_fit = hex_part::parts_for_socket(parts_root(), sq_at.sa_socket);
+        srv.send_to(ev.cid, "S:socket '{sq_name}' of instance {sq_i} "
+                          + "{hex_part::socket_class(sq_at.sa_socket)} = "
+                          + "{len(sq_fit)} fit");
+        for sq_p in sq_fit { srv.send_to(ev.cid, "S:fit {sq_p}"); }
+      }
+      }
+    }
+  }
+}
+
+// The `MSG_PLACE` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_place(ev: WsEvent, srv: Server, wld: VoxelWorld, wk: Walker, dirty: DirtySet, road_grades: Grades, roading: boolean, watering: boolean, moved_in: boolean, road_h_in: integer, road_lifted_in: boolean, road_stalled_in: boolean, water_run_in: integer) -> (boolean, integer, boolean, boolean, integer) {
+  moved = moved_in;
+  road_h = road_h_in;
+  road_lifted = road_lifted_in;
+  road_stalled = road_stalled_in;
+  water_run = water_run_in;
+  pi = ev.payload.find(",");
+  if pi != null {
+    rest2 = ev.payload[pi + 1..];
+    pj = rest2.find(",");
+    if pj != null {
+      wk.wk_x = ev.payload[..pi] as float ?? wk.wk_x;
+      wk.wk_z = rest2[..pj] as float ?? wk.wk_z;
+      wk.wk_yaw = rest2[pj + 1..] as float ?? wk.wk_yaw;
+      // ⚠ The road goes where the character NOW IS, from px/pz. It used
+      // `last_hq`/`last_hr`, which only the WALK TICK updates — so every
+      // placement laid road at the same stale hex and a placed path made a
+      // blob instead of a line. Row 5's gate passed anyway, because it
+      // asked whether road cells existed and were flat, not whether they
+      // followed the path.
+      if watering {
+        // ── A WATERWAY TAKES THE LOWEST PATH — plan 20 `A10` ──────────
+        //
+        // > *"Water is different because when there are hills already it
+        // > takes the lowest path, but without them we still have to draw
+        // > them like a road."*
+        //
+        // ⚠ THE WALK IS ONLY A HINT, and that is the whole difference from
+        // the road above. `road_lay` stamps where the author is; this
+        // FOLLOWS THE GROUND and uses the facing only to break a tie — which
+        // on a plain is every step and on a hillside is none of them.
+        (whx_q, whx_r) = px_to_hex(wk.wk_x, wk.wk_z);
+        wsteps = 6;
+        wcl = 0;
+        wrs = 0;
+        wwhy = "";
+        wn = hex_editor::water_lay(wld, whx_q, whx_r,
+               hex_editor::snap_dir(cos(wk.wk_yaw), sin(wk.wk_yaw)), wsteps, water_run,
+               wcl, wrs, wwhy);
+        water_run = water_run + wn;
+        // ⚠ THE RUN MAY LEAVE THE DISC ENTIRELY, because its length is the
+        // ground's business and not the stroke's — so the dirty mark covers
+        // the steps it was allowed rather than a brush radius.
+        mark_dirty(dirty, whx_q, whx_r, wsteps + 2);
+        if wcl != 0 {
+          srv.broadcast("S:water refused after {wn} cells — {wwhy}");
+          println("editor: water refused after {wn} cells: {wwhy}");
+        }
+      }
+      if roading {
+        (rhx_q, rhx_r) = px_to_hex(wk.wk_x, wk.wk_z);
+        // ── A ROAD FOLLOWS THE LANDSCAPE — plan 20 ────────────────────────
+        //
+        // > *"A road will follow the landscape the way a road builder works,
+        // > so it flows upwards with the hills with its own rules about how
+        // > much."*
+        //
+        // ⚠ `road_h` WAS FROZEN ONCE, WHEN ROAD MODE WENT ON, and every
+        // stroke used it — so the strip was FLAT however far it ran.
+        // Measured, a road across a hill of 24 was a plateau cutting **160**
+        // and filling **0**, breaking no limit and therefore never settling
+        // and never balancing. `A7`'s settle and `A8`'s spoil were both
+        // correct, both tested, and unreachable through the only gesture
+        // that lays road.
+        //
+        // ⚠ AND RE-FREEZING FROM THE FEET CHANGES NOTHING, which is the trap
+        // worth naming: the author RIDES THE ROAD THEY ARE LAYING.
+        // `road_lay` stamps a disc of `ROAD_HALF` centred on them, so the
+        // ground they stand on next stroke is road laid on the last one and
+        // `ground_under` hands back the grade that was just written. It is
+        // `TERRAIN_EDITS`'s own sampling trap — *a probe that samples as it
+        // writes measures its own output* — living inside the gesture.
+        //
+        // So the grade is read from ONE CELL PAST THE STRIP, which is the
+        // nearest place the natural ground still survives.
+        //
+        // ⚠ AND *ITS OWN RULES ABOUT HOW MUCH* ARE NOT REPEATED HERE. A road
+        // may climb at `ground_kinds()`'s `tr_slope` and no more, and
+        // `slope_settle` inside `road_lay` is what holds it there — one rule,
+        // in the library, asked by every writer. Clamping here as well would
+        // be the second copy `A7` exists to remove.
+        // ── AND A STROKE LAYS A PLANE — plan 20, open question 5 ─────
+        //
+        // ⚠ ONE SAMPLE CANNOT SAY WHICH WAY THE GROUND IS GOING, and that is
+        // the whole of what was missing. `road_lay` used to be handed one
+        // grade and stamp its whole disc flat with it, so a cell kept the
+        // height of whichever stroke covered it LAST — a neighbour's, not its
+        // own. Measured alone (`probe/house/conserve.loft`) that displaced 75
+        // units of fill over a 43-cell run with nothing settled and nothing
+        // balanced, and it is the fall-line canyon's actual cause.
+        //
+        // So the ground is read TWICE along the walk, both times beyond the
+        // strip where it is still natural, and the pair gives a gradient.
+        rd_look = ((hex_editor::ROAD_HALF + 1) as float) * hex_grid::HEX_LEN;
+        rd_far = rd_look + hex_grid::HEX_LEN;
+        rd_h1 = py_of(wld, wk.wk_x + cos(wk.wk_yaw) * rd_look, wk.wk_z + sin(wk.wk_yaw) * rd_look);
+        rd_h2 = py_of(wld, wk.wk_x + cos(wk.wk_yaw) * rd_far, wk.wk_z + sin(wk.wk_yaw) * rd_far);
+        rd_slope = ((rd_h2 - rd_h1) as float) / hex_grid::HEX_LEN;
+        // ⚠ AND THE AUTHOR'S OWN GRADE IS EXTRAPOLATED BACK, NEVER SAMPLED.
+        // *Re-freezing from the FEET changes nothing* — the author RIDES the
+        // road they are laying, so `ground_under` hands back the grade just
+        // written, which is `TERRAIN_EDITS`'s sampling trap living inside the
+        // gesture. Two samples ahead and a straight line back to the author
+        // reach the natural ground under their feet without ever asking what
+        // is under their feet. On a ramp of constant gradient this is exact.
+        road_h = rd_h1 - (round(rd_slope * rd_look) as integer ?? 0);
+        rd_clamp = 0;
+        rd_res = 0;
+        hex_editor::road_lay(wld, rhx_q, rhx_r, road_h,
+                             hex_editor::ROAD_HALF, wk.wk_y,
+                             cos(wk.wk_yaw) * rd_slope, sin(wk.wk_yaw) * rd_slope,
+                             rd_clamp, rd_res, road_grades);
+        // ⚠ A ROAD THAT COULD NOT BE CUT AS DEEP AS ITS GRADE ASKED SAYS SO.
+        // `road_lay` used to throw `surface_set`'s verdict away, so a grade
+        // landing within `ε` of a room beneath was simply not laid — and it
+        // was unreachable until the grade left the author's feet, which is
+        // why `gates/world/surface` is what found it. The road is laid one
+        // `ε` clear of the room now, and this is the *offer and residual*
+        // half of that: reason, offer, residual, never a blank no.
+        if rd_clamp != 0 && !road_lifted {
+          road_lifted = true;
+          srv.broadcast("S:road lifted over {rd_clamp} cells — something is "
+                        + "dug beneath (up to {rd_res} units)");
+          println("editor: road lifted {rd_clamp} cells, residual {rd_res}");
+        }
+        // ⚠ THE RUN MAY HAVE MOVED BEYOND THE DISC. `road_lay` settles the
+        // whole connected run, so a stroke that broke the limit can lower
+        // cells far behind the author — marking only the disc leaves those
+        // chunks holding the mesh they had before the cut.
+        mark_dirty(dirty, rhx_q, rhx_r,
+                   hex_editor::ROAD_HALF + hex_editor::PEAK_R);
+        wk.wk_y = (road_h as float) * hex_proj::HEIGHT_SCALE;
+        // ⚠ AND WHETHER THE RUN COULD BE HELD TO ITS LIMIT AT ALL — `A4`'s
+        // refusal, on the gesture that can now reach it.
+        rd_owed = hex_editor::slope_owed(wld, rhx_q, rhx_r);
+        if rd_owed > 0 && !road_stalled {
+          road_stalled = true;
+          srv.broadcast("S:road did not settle — the run is still {rd_owed} "
+                        + "per hex over its limit");
+          println("editor: road did not settle — owed {rd_owed}");
+        }
+      }
+      if wk.wk_levelling {
+        wk.wk_y = (wk.wk_level_h as float) * hex_proj::HEIGHT_SCALE;
+      } else {
+        wk.wk_y = hex_mesh::ground_under(wld, wk.wk_x, wk.wk_z, wk.wk_y);
+      }
+      // A teleport is authoritative, so it also clears the fall.
+      wk.wk_vy = 0.0;
+      moved = true;
+    }
+    // Acknowledge it. A gate that walks a path — laying a road ring, say — has
+  // nothing else to wait on, so it sleeps a fixed 150ms per step and the ring
+  // LEAKS the moment the box is busy. Measured: the field gate laid an open
+  // ring under load and then reported the fill refusing, which looks exactly
+  // like the feature being broken.
+  srv.send_to(ev.cid, "S:placed {wk.wk_x},{wk.wk_z}");
+  }
+  (moved, road_h, road_lifted, road_stalled, water_run)
+}
+
+// The `MSG_SNAP` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_snap(ev: WsEvent, srv: Server, wld: VoxelWorld, sess: EditSession, wk: Walker, cam_dist: float, cam_free_last: float, cam_pitch: float, cam_res_d: float, cam_res_p: float, cam_rested: boolean, rec_buf: text, rec_n: integer, rec_path: text, road_h: integer, roading: boolean, sn_n_in: integer) -> integer {
+  sn_n = sn_n_in;
+  // ⚠ THE PICTURE AND THE NUMBERS ARE ONE INSTANT. The payload arrived from
+  // the frame the author was looking at; everything read here is the state
+  // that produced it. Splitting them across two messages would report a
+  // pose from a later tick, which is the whole failure this replaces.
+  sn_n = sn_n + 1;
+  (sn_hx_q, sn_hx_r) = px_to_hex(wk.wk_x, wk.wk_z);
+  sn_ref = hex_editor::walk_h(sn_hx_q, sn_hx_r, wld, wk.wk_y / hex_proj::HEIGHT_SCALE ?? 0.0);
+  sn_sf = hex_voxel::world_surface(wld, sn_hx_q, sn_hx_r,
+                                   wk.wk_y / hex_proj::HEIGHT_SCALE ?? 0.0);
+  sn_txt = "snapshot {sn_n}\n"
+    + "character  x {wk.wk_x}  z {wk.wk_z}  y {wk.wk_y}  yaw {wk.wk_yaw}\n"
+    + "cell       {sn_hx_q},{sn_hx_r}\n"
+    + "surface    height {sn_sf.sf_units} units ({(sn_sf.sf_units as float) * hex_proj::HEIGHT_SCALE} wu)"
+    + "  layer {sn_sf.sf_layer}  occupied {sn_sf.sf_occ}  smooth {sn_sf.sf_smooth}\n"
+    + "reference  {sn_ref} units — what every 'which layer' question is asked with\n"
+    + "outdoors   {terrain_h(sn_hx_q, sn_hx_r, wld)} units (the GROUND label)\n"
+    + "camera     boom {cam_dist}  free {cam_free_last}  pitch {cam_pitch}"
+    + "  rested {cam_rested}  residual {cam_res_d},{cam_res_p}\n"
+    + "modes      levelling {wk.wk_levelling} (grade {wk.wk_level_h})  roading {roading}"
+    + " (grade {road_h})\n"
+    + "wall runs  {len(sess.es_runs.items)}\n";
+  for sn_run in sess.es_runs.items {
+    sn_txt += "  run mat {sn_run.wr_mat} heading {sn_run.wr_step}/24"
+            + "  ({sn_run.wr_x0},{sn_run.wr_z0}) -> ({sn_run.wr_x1},{sn_run.wr_z1})\n";
+  }
+  sn_txt += "draft open {sess.es_draft.wd_open}"
+          + " at ({sess.es_draft.wd_x},{sess.es_draft.wd_z})\n";
+  sn_txt += "\ncolumns around the character — heights / labels / owned edges\n";
+  for sn_dr in (0 - 2)..3 {
+    for sn_dq in (0 - 2)..3 {
+      sn_q = sn_hx_q + sn_dq;
+      sn_r = sn_hx_r + sn_dr;
+      if hex_grid::hex_distance(sn_q, sn_r, sn_hx_q, sn_hx_r) <= 2 {
+        sn_col = world_column(wld, sn_q, sn_r);
+        sn_hs = "";
+        for sn_e in sn_col.co_cells {
+          if hex_voxel::hex_occupied(sn_e) {
+            if sn_hs != "" { sn_hs += ","; }
+            sn_hs += "{sn_e.h_height}:{sn_e.h_material}";
+          }
+        }
+        sn_ids = "";
+        for sn_i in sn_col.co_ids {
+          if sn_ids != "" { sn_ids += ","; }
+          sn_ids += "{sn_i}";
+        }
+        sn_txt += "  {sn_q},{sn_r}  h/mat [{sn_hs}]  labels [{sn_ids}]"
+                + "  edges [{walls_text(wld, sn_q, sn_r)}]\n";
+      }
+    }
+  }
+  sn_info = file("../shots/shot-{sn_n}.txt");
+  sn_info.write(sn_txt);
+  // ⚠ The PNG is left as BASE64 on purpose. Decoding it would need a
+  // decoder in the server for a debugging convenience; `base64 -d` is one
+  // shell command on the side that reads it, and keeping the server free
+  // of it means the snapshot cannot fail on a codec.
+  // ⚠ AN EMPTY PAYLOAD IS A STATE-ONLY SNAPSHOT, and that is a real caller
+  // rather than a degenerate one: `tools/script.mjs` drives the world over
+  // the wire and photographs the canvas through the browser it already has
+  // attached, so it wants the numbers from here and takes the picture
+  // itself. Writing a zero-byte `.b64` beside them would litter the
+  // directory with files that decode to nothing.
+  if ev.payload != "" {
+    sn_png = file("../shots/shot-{sn_n}.b64");
+    sn_png.write(ev.payload);
+  }
+  srv.send_to(ev.cid, "S:snapshot {sn_n} written ({len(ev.payload)} b64 chars)");
+  // A snapshot is a bug report, so the recording that produced it must be
+  // on disk BEFORE anyone reads either — not still in a buffer.
+  rec_flush(rec_path, rec_buf);
+  println("editor: snapshot {sn_n} — shots/shot-{sn_n}.txt + .b64"
+        + " (recording {rec_path}, {rec_n} events)");
+  sn_n
+}
+
+// The `MSG_COLUMN` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_column(ev: WsEvent, srv: Server, wld: VoxelWorld) {
+  // A read-back, because a structure is INVISIBLE: floors and roofs carry
+  // FLOOR_MAT, and the renderer draws ground, road, field and vegetation.
+  // Without this a gate can see that a placement was refused but not
+  // whether it changed anything first — which is the difference between
+  // "refused" and "half built, then refused".
+  pci = ev.payload.find(",");
+  pq = 0;
+  pr = 0;
+  if pci != null {
+    pq = ev.payload[..pci] as integer ?? 0;
+    pr = ev.payload[pci + 1..] as integer ?? 0;
+  }
+  pcol = world_column(wld, pq, pr);
+  // ⚠ THE VALUES GO TO THE LIBRARY, NOT A STRING. The joining used to happen
+  // here, four times over for four read-backs; `say_joined` is one copy of
+  // *"if it is not the first, put a comma"* instead of four.
+  phv: vector<integer> = [];
+  for pe in pcol.co_cells {
+    if hex_voxel::hex_occupied(pe) { phv += [pe.h_height as integer ?? 0]; }
+  }
+  srv.send_to(ev.cid, "S:{say_column(pq, pr, phv)}");
+}
+
+// The `MSG_EXPORT` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_export(ev: WsEvent, srv: Server, wld: VoxelWorld, in_part: boolean, part_name: text) {
+  // The other half of kit-bashing: editor geometry OUT, so an author can
+  // take a shape into Blender, work on it, and bring it back through 21.
+  //
+  // ── ⚠ IN PART MODE IT EXPORTS THE PART'S OWN BLOCKOUT — `A8.6`, §P9.4 ──
+  //
+  // The mode decides what the gesture means, which is `8:`'s rule (`A7.3c`)
+  // and not a new one: in a world this hands out a box, and in a part it
+  // hands out **the cells the author just built**, meshed. That is the round
+  // trip §P9.4 is for — block out in cells, give the geometry to an artist,
+  // drop the skin back in — and it is why `A8.3`–`A8.5`'s blockouts are worth
+  // building at all.
+  //
+  // ⚠ IT IS `part_body_meshes`, THE SAME CALL THE DISPLAY AND THE THUMBNAIL
+  // MAKE. A second mesher here would be a second answer able to disagree with
+  // the picture the author is looking at — exactly what `A8.2` shared this
+  // function to avoid. What an artist receives is what the editor draws.
+  //
+  // ⚠ AND THE SURFACES ARE WELDED INTO ONE MESH, because a `.glb` is handed
+  // over as a thing rather than as nine. The index offset is the whole of the
+  // welding and is the one place it can go wrong: triangles carry indices into
+  // their own surface's vertex list, so appending without shifting them builds
+  // a mesh whose faces point at another surface's corners — geometry that
+  // loads, counts right, and is scrambled.
+  xbm = mesh("export");
+  // ── ⚠ IN FINAL WORLD UNITS, NOT THE PART'S OWN — `A8.7`, §P9.5 ────────
+  //
+  // A leaf authored on a fine lattice is SHRUNK at the placement (`A8.2b`),
+  // so exporting its own frame hands an artist geometry several times too
+  // big and a ratio to apply by hand — *"two units for one quantity is how a
+  // conversion goes missing"* (`A5.1`). The same ratio a placement derives is
+  // applied here, before the file is written, and the acknowledgement states
+  // the extent and the pivot in those units so the artist never computes one.
+  xscale = 1.0;
+  if in_part && W_UNIT != 0.0 { xscale = wld.w_unit / W_UNIT ?? 1.0; }
+  if in_part {
+    for xps in hex_mesh::part_body_meshes(wld) {
+      xbase = len(xbm.vertices);
+      for xv in xps.ps_mesh.vertices {
+        add_vertex(xbm, vertex(
+          math::vec3(xv.pos.x * xscale, xv.pos.y * xscale, xv.pos.z * xscale),
+          math::vec3(xv.normal.x, xv.normal.y, xv.normal.z),
+          math::vec2(xv.uv.x, xv.uv.y)));
+      }
+      for xt in xps.ps_mesh.triangles {
+        add_triangle(xbm, xbase + xt.a, xbase + xt.b, xbase + xt.c);
+      }
+    }
+  } else {
+    hex_proj::emit_box(xbm, vec3(0.0 - 0.6, 0.0, 0.0 - 0.5), vec3(0.6, 0.45, 0.5));
+  }
+  // ⚠ AN EMPTY EXPORT IS REFUSED RATHER THAN WRITTEN. A part whose body is a
+  // `.glb` has no cells to block out, and `save_glb` on an empty mesh leaves a
+  // file an author would take to be their work — the silent-absence shape this
+  // tree keeps paying for.
+  if len(xbm.vertices) == 0 {
+    srv.send_to(ev.cid, "S:export refused — '{part_name}' has no cells to "
+                      + "mesh; a blockout is what its own cells draw");
+    println("editor: export refused — '{part_name}' has no cells");
+    return;
+  }
+  save_glb(xbm, ev.payload);
+  // ⚠ THE PIVOT TRAVELS AS A NUMBER, and saying which number is the honest
+  // part. `save_glb` writes a bare mesh — there is no node to hang a marker
+  // on — so what an artist gets is the part's ORIGIN at the file's origin and
+  // the hinge point stated here, both in the units the geometry is in. A
+  // marker inside the `.glb` wants writer support that does not exist, and
+  // an unstated pivot is the trip §P9.5 says it must survive.
+  xhg = hex_part::part_hinge(wld);
+  xpx = 0.0; xpy = 0.0; xpz = 0.0;
+  if in_part && xhg.hr_code == hex_part::MR_OK {
+    xpx = xhg.hr_hinge.hg_ox * xscale;
+    xpy = xhg.hr_hinge.hg_oy * xscale;
+    xpz = xhg.hr_hinge.hg_oz * xscale;
+  }
+  xbb = mesh_aabb(xbm);
+  srv.send_to(ev.cid,
+    "S:exported {len(xbm.vertices)} vertices to {ev.payload} — extent "
+  + "{xbb.aabb_max.x - xbb.aabb_min.x},{xbb.aabb_max.y - xbb.aabb_min.y},"
+  + "{xbb.aabb_max.z - xbb.aabb_min.z} pivot {xpx},{xpy},{xpz} "
+  + "(final world units)");
+  println("editor: exported {len(xbm.vertices)} vertices to {ev.payload} at "
+        + "scale {xscale}");
+}
+
+// The `MSG_IMPORT` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_import(ev: WsEvent, srv: Server, wld: VoxelWorld, wk: Walker, in_part: boolean, part_name: text, n_imported_in: integer) -> integer {
+  n_imported = n_imported_in;
+  // ⚠ THE GUARD GOES WHERE THE MESSAGE ARRIVES, not in a branch of its own
+  // further down the chain. Written as a second `else if ev.msg_id ==
+  // MSG_IMPORT && in_part` it was UNREACHABLE — the first arm of an
+  // else-if chain wins — and the fence read as present while `21:` went
+  // on importing into a part. It is this file's own rule (*a guard belongs
+  // where the thing arrives*) and the gate is what caught it.
+  //
+  // Same rule as the trigger: `n_imported` and the imported meshes are the
+  // WORLD's, and a part's own second body is its `MESH` section (§P5) —
+  // written by `part_set_mesh` at build time, not by kit-bashing into a
+  // live store.
+  if in_part {
+    srv.send_to(ev.cid, "S:import refused — editing part '{part_name}'; a part's "
+                      + "mesh is its MESH section, not an imported prop");
+    println("editor: import refused — in part mode ('{part_name}')");
+  } else if n_imported >= IMPORT_MAX {
+    srv.send_to(ev.cid,
+      "S:import refused — {IMPORT_MAX} imported props is the limit "
+      + "(offer {IMPORT_MAX}, residual {n_imported + 1 - IMPORT_MAX})");
+  } else {
+    gr = load_glb(ev.payload);
+    if gr.gr_code != GR_OK {
+      // The reader's refusal is already named; pass it through rather
+      // than flattening it to "could not import".
+      srv.send_to(ev.cid,
+        "S:import refused ({gr.gr_code}) {gr.gr_detail}");
+      println("editor: import refused ({gr.gr_code}) {gr.gr_detail}");
+    } else {
+      (ihx_q, ihx_r) = px_to_hex(wk.wk_x, wk.wk_z);
+      icol = world_column(wld, ihx_q, ihx_r);
+      itop = 0;
+      for ie in icol.co_cells {
+        if hex_voxel::hex_occupied(ie) { itop = ie.h_height as integer ?? 0; }
+      }
+      // It is DRESSING, like any other prop — imported geometry is set
+      // dressing, not landscape, so it goes where `D1` puts it.
+      icur = world_dressing(wld, ihx_q, ihx_r);
+      icells: vector<hex_voxel::Hex> = [];
+      for ik in icur.co_cells {
+        if hex_voxel::hex_occupied(ik) { icells += [ik]; }
+      }
+      icells += [hex_voxel::Hex { h_height: (itop as u16? ?? 0),
+                                  h_material: (hex_editor::PROP_MAT as u8? ?? 0),
+                                  h_item: (hex_editor::PROP_ITEM_MAX as u8? ?? 0) }];
+      world_set_dressing(wld, hex_voxel::Column { co_q: ihx_q,
+                                                  co_r: ihx_r,
+                                                  co_cells: icells });
+      imid = IMPORT_BASE + n_imported;
+      n_imported = n_imported + 1;
+      iw = hex_to_world(ihx_q, ihx_r, itop);
+      srv.broadcast("M:{imid};0;{hex_mesh::mesh_wire(gr.gr_mesh, 0.55, 0.45, 0.30)}");
+      srv.broadcast("T:{imid};{hex_mesh::mat_wire(mat4_translate(iw.x, iw.y, iw.z))}");
+      srv.send_to(ev.cid,
+        "S:imported {len(gr.gr_mesh.vertices)} vertices as mesh {imid} "
+        + "at {ihx_q},{ihx_r}");
+      println("editor: imported {len(gr.gr_mesh.vertices)} vertices as {imid}");
+    }
+  }
+  n_imported
+}
+
+// The `MSG_PLANE` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_plane(ev: WsEvent, srv: Server, wld: VoxelWorld, dirty: DirtySet, loaded: vector<integer>) {
+  // ── `G7` — WHAT UNTOUCHED GROUND IS ────────────────────────────────
+  //
+  // ⚠ THE REFUSAL IS `hex_voxel::world_set_ground`'s, INCLUDING `R1`. A
+  // ground below the reserve is refused where it is STATED — the design's
+  // failure path 5 — rather than surfacing in an unrelated chunk later when
+  // some layer inherits it. What stays here is the sentence.
+  gh = 0; gm = 0;
+  gpi = ev.payload.find(",");
+  if ev.payload != "" && gpi == null {
+    srv.send_to(ev.cid, "S:ground refused — say <height>,<material> or nothing to clear");
+    println("editor: ground refused — no material");
+  } else {
+    gcell = hex_voxel::Hex {};
+    if ev.payload != "" {
+      gh = ev.payload[..gpi!] as integer ?? 0;
+      gm = ev.payload[gpi! + 1..].trim() as integer ?? 0;
+      gcell = hex_voxel::Hex { h_height: gh as u16? ?? 0, h_material: gm as u8? ?? 0 };
+    }
+    gset = hex_voxel::world_set_ground(wld, gcell);
+    if gset.cw_code != hex_voxel::CW_OK {
+      srv.send_to(ev.cid, "S:ground refused — {gset.cw_detail}");
+      println("editor: ground refused — {gset.cw_detail}");
+    } else {
+      // ⚠ EVERY CHUNK IN VIEW IS DIRTY, and that is not laziness. The plane
+      // this changes is what every chunk that holds nothing was drawing, so
+      // the set of chunks affected is *all of them* — there is no smaller
+      // honest answer, and a mark around a position would leave the far ones
+      // showing the previous ground.
+      for gdz in loaded { mark_dirty_id(dirty, gdz); }
+      if hex_voxel::world_has_ground_default(wld) {
+        srv.send_to(ev.cid, "S:ground {gh} material {gm}");
+        println("editor: ground {gh} material {gm}, {len(dirty.items)} chunks to redraw");
+      } else {
+        srv.send_to(ev.cid, "S:ground cleared");
+        println("editor: ground cleared, {len(dirty.items)} chunks to redraw");
+      }
+    }
+  }
+}
+
+// The `MSG_EYE` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_eye(ev: WsEvent, srv: Server, wld: VoxelWorld, wk: Walker, cam_mode: integer, cam_pub_in: boolean, eye_on_in: boolean, eye_x_in: float, eye_y_in: float, eye_z_in: float) -> (boolean, boolean, float, float, float) {
+  cam_pub = cam_pub_in;
+  eye_on = eye_on_in;
+  eye_x = eye_x_in;
+  eye_y = eye_y_in;
+  eye_z = eye_z_in;
+  // ── STAND THE EYE THERE AND LOOK BACK — plan 22, `48:` ──────────────
+  //
+  // ⚠ NOT A SIXTH MODE, and the difference is what it is derived FROM. The
+  // five answer *how do I follow this character*; this answers *where do I
+  // stand to see them*. Folding it into `40:` would make the mode table
+  // stop being a table of following rules.
+  if ev.payload == "" {
+    eye_on = false;
+    srv.send_to(ev.cid, "S:eye released — mode {cam_mode}");
+    println("editor: eye released — mode {cam_mode}");
+    cam_pub = true;
+  } else {
+    eyi = ev.payload.find(",");
+    if eyi == null {
+      srv.send_to(ev.cid, "S:eye refused — say <x>,<z> or <x>,<z>,<height>");
+      println("editor: eye refused — no z");
+    } else {
+      eyx = ev.payload[..eyi] as float ?? 0.0;
+      eyrest = ev.payload[eyi + 1..];
+      eyj = eyrest.find(",");
+      eyz = eyrest as float ?? 0.0;
+      // ⚠ THE DEFAULT IS A PERSON'S OWN EYE HEIGHT, so a bare `48:x,z` is
+      // somebody standing there looking at you rather than a drone. A
+      // raised three-quarter view is a decision and gets said out loud.
+      eyh = eye_wu();
+      if eyj != null {
+        eyz = eyrest[..eyj] as float ?? 0.0;
+        eyh = eyrest[eyj + 1..] as float ?? eye_wu();
+      }
+      // ⚠ THE DISTANCE IS ORDINAL AND IT HAS A REAL CEILING, so it is
+      // refused with the offer and the residual rather than clamped
+      // (`K-FIT`). The ceiling is not taste: chunks are streamed within
+      // `DRAW_HEXES` of the CHARACTER and the fog is centred there too, so
+      // an eye beyond that photographs the inside of the fog and reports a
+      // successful picture of nothing.
+      eydx = eyx - wk.wk_x;
+      eydz = eyz - wk.wk_z;
+      eyd = sqrt(eydx * eydx + eydz * eydz) ?? 0.0;
+      eymax = (DRAW_HEXES as float) * hex_grid::HEX_LEN;
+      if eyd > eymax {
+        srv.send_to(ev.cid, "S:eye refused — {eyd} from the character is "
+                          + "past what is streamed; offer {eymax}, "
+                          + "residual {eyd - eymax}");
+        println("editor: eye refused — {eyd} > {eymax}");
+      } else {
+        // The ground under the eye, so a height is a height above where a
+        // person would be standing rather than above the sea.
+        eye_x = eyx;
+        eye_z = eyz;
+        eye_y = hex_mesh::ground_under(wld, eyx, eyz, 0.0) + eyh;
+        eye_on = true;
+        srv.send_to(ev.cid, "S:eye at {eye_x},{eye_y},{eye_z} looking at "
+                          + "the character {eyd} away");
+        println("editor: eye at ({eye_x},{eye_y},{eye_z}) — {eyd} from the character");
+        cam_pub = true;
+      }
+    }
+  }
+  (cam_pub, eye_on, eye_x, eye_y, eye_z)
+}
+
+// The `MSG_STENCIL` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_stencil(ev: WsEvent, srv: Server, wld: VoxelWorld, wk: Walker, dirty: DirtySet, in_part: boolean, part_name: text) {
+  // payload: `<roof_up>` — the roof height above the floor, in height
+  // units — or `<roof_up>,<part>`, which places a SAVED part instead of
+  // running the procedure (plan 17 `A2.2`).
+  //
+  // ⚠ ADDITIVE, and the old payload is untouched. `14:12` still runs the
+  // stencil, so `tools/gates/world/stencil.mjs` does not change — which is
+  // itself the claim that the procedural path was not disturbed.
+  //
+  // ⚠ `roof_up` IS STILL PARSED AND FENCED for the part form, and it is
+  // ignored by it: a part's roof is whatever was authored into it. Refusing
+  // an inadmissible roof on a message that will not use one is the honest
+  // order — the author asked for something the editor cannot do, and being
+  // told so is better than the number silently doing nothing.
+  spc = ev.payload.find(",");
+  stamp_part = "";                 // ⚠ NOT `part_name` — that is the part being EDITED
+  roof_txt = ev.payload;
+  if spc != null {
+    roof_txt = ev.payload[..spc];
+    stamp_part = ev.payload[spc + 1..].trim();
+  }
+  roof_up = roof_txt as integer ?? STOREY_H;
+  // ⚠ THIS USED TO READ `if roof_up <= 0 { roof_up = STOREY_H; }` — a
+  // silent correction, and leak site 1 exactly: the author asked for one
+  // thing and got another with nothing said. A roof shorter than ε would
+  // fold against its own floor, so it is inadmissible, and the author is
+  // owed the reason, the offer and the residual.
+  rfit = fit_ordinal(roof_up, W_EPS, WINDOW_MAX_ROOF, "roof");
+  if !rfit.ft_ok {
+    srv.send_to(ev.cid, "S:stencil refused — {fit_why(rfit)}");
+    println("editor: stencil refused — {fit_why(rfit)}");
+  } else {
+  (shx2_q, shx2_r) = px_to_hex(wk.wk_x, wk.wk_z);
+  anch = (wk.wk_y / hex_proj::HEIGHT_SCALE + 0.5) as integer ?? 0;
+  if stamp_part != "" && in_part {
+    // ── THE GESTURE THAT MAKES A REFERENCE — plan 17 `A7.3f` ────────
+    //
+    // ⚠ §P4: A PART INSIDE A PART IS A REFERENCE, AND ITS CELLS ARE
+    // DERIVED. `A7.3b` fenced this off because `place_part` stamps CELLS,
+    // and baking the leaf's geometry into the frame is the one damage in
+    // this mode an author cannot undo — editing the leaf would then change
+    // nothing, which is the whole property parts exist for. The fence said
+    // *the gesture that makes one does not exist yet*; this is it, and the
+    // fence is gone rather than routed around.
+    //
+    // ⚠ THE SAME MESSAGE, AND THE MODE DECIDES WHAT IT MEANS — which is
+    // `A7.3c`'s rule for `8:` SAVE, not a new one. *Put that part here* is
+    // one gesture; in a WORLD it stamps cells and in a PART it writes an
+    // `INST`. Two message ids for one intent would make the author's hand
+    // learn the store's internals.
+    //
+    // ⚠ §P8 IS CHECKED ON THE GESTURE, not only on the save. An instance
+    // is exactly how a cycle is authored — `house/cottage` given an
+    // instance of `house/cottage` — and `part_cycle_of` is the function
+    // `A7.3d` built for precisely this question: it asks about the
+    // candidate content under the name it will be saved as, which is what
+    // a save on disk cannot answer. Refusing here means the author is told
+    // while their hand is still on the gesture, rather than at a save that
+    // could be an hour later.
+    ist = hex_part::part_instances(wld);
+    if ist.ir_code == MR_MALFORMED {
+      srv.send_to(ev.cid, "S:instance refused — '{part_name}' has a damaged "
+                        + "INST section: {ist.ir_why}");
+      println("editor: instance refused — INST: {ist.ir_why}");
+    } else {
+      ist_new = ist.ir_items;
+      // ⚠ FACING 0, AND THAT IS A MEASUREMENT RATHER THAN A DEFAULT. Only
+      // the six multiples of 60° turn a body on the lattice (`A4.4`), the
+      // walker's yaw is continuous, and `part_expand` REFUSES the other
+      // eighteen — so deriving a facing from where the author happens to be
+      // looking would refuse most placements for a reason about the lattice
+      // that the gesture never mentioned. A turn is its own gesture, and it
+      // does not exist yet.
+      ist_new += [hex_part::PartInst { pi_q: shx2_q, pi_r: shx2_r,
+                                       pi_h: anch, pi_facing: 0,
+                                       pi_part: stamp_part }];
+      ist_bind = hex_part::part_bindings(wld);
+      ist_cyc = hex_part::part_cycle_of(parts_root(), part_name, ist_new,
+                                        ist_bind.br_items);
+      if ist_cyc.cc_code != hex_part::CY_OK {
+        srv.send_to(ev.cid, "S:instance refused — ({ist_cyc.cc_code}) "
+                          + "{ist_cyc.cc_why}");
+        println("editor: instance refused — ({ist_cyc.cc_code}) {ist_cyc.cc_why}");
+      } else {
+        ist_code = hex_part::part_set_instances(wld, ist_new);
+        if ist_code != hex_part::PI_OK {
+          srv.send_to(ev.cid, "S:instance refused — '{stamp_part}' (code {ist_code})");
+          println("editor: instance refused — '{stamp_part}' (code {ist_code})");
+        } else {
+          // The halo is the leaf's extent plus a margin, the same rule
+          // `place_part` uses — and it is measured from the display world
+          // on the next rebuild, so a generous radius here is what makes
+          // the derived cells appear.
+          mark_dirty(dirty, shx2_q, shx2_r, STENCIL_R + 2);
+          srv.send_to(ev.cid, "S:instance {len(ist_new) - 1} of '{stamp_part}' "
+                            + "at ({shx2_q},{shx2_r},{anch}) — a reference, "
+                            + "not a stamp");
+          println("editor: instance {len(ist_new) - 1} '{stamp_part}' in part "
+                + "'{part_name}' at ({shx2_q},{shx2_r},{anch})");
+        }
+      }
+    }
+  } else if stamp_part != "" {
+    place_part(srv, ev.cid, wld, dirty, stamp_part, shx2_q, shx2_r, anch);
+  } else {
+  // ⚠ `A2.3` — THE PROCEDURE NO LONGER PLACES. It BUILDS a part in a
+  // scratch world, and `part_place` stamps it, so every house that lands
+  // in this world — generated or loaded from `data/parts/` — arrives
+  // through the same code. `stencil_place` still says what a house IS;
+  // it no longer says where one goes.
+  //
+  // ⚠ THE REFUSAL NUMBER IS UNCHANGED, and that is not compatibility
+  // theatre. `-10 - cw_code` encodes WHICH rule refused — a fold reads
+  // `-11`, the reserve `-14` — and the stamp carries the store's own
+  // `CW_*` out as `ps_fit` so the same fact reaches the wire. Reporting
+  // `PS_FIT` instead would have made every band refusal the same
+  // refusal, which is a message getting quieter for no reason.
+  swhy2 = "";
+  spart = stencil_part(wld, STENCIL_R, roof_up, swhy2);
+  if swhy2 != "" {
+    srv.send_to(ev.cid, "S:stencil refused — {swhy2}");
+    println("editor: stencil refused — {swhy2}");
+  } else {
+  stst = part_place(wld, spart, shx2_q, shx2_r, anch);
+  if stst.ps_code != PS_OK {
+    srv.send_to(ev.cid, "S:stencil refused ({0 - 10 - stst.ps_fit}) {stst.ps_why}");
+    println("editor: stencil refused ({0 - 10 - stst.ps_fit}) — {stst.ps_why}");
+  } else {
+    mark_dirty(dirty, shx2_q, shx2_r, STENCIL_R + 2);
+    srv.send_to(ev.cid,
+      "S:{say_stencil(stst.ps_cells, stst.ps_below, stst.ps_above)}");
+    println("editor: stencil placed {stst.ps_cells} cells, kept {stst.ps_below} "
+          + "below, {stst.ps_above} above");
+  }
+  }
+  }
+  }
+}
+
+// The `MSG_SCATTER` message, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn on_scatter(ev: WsEvent, srv: Server, wld: VoxelWorld, wk: Walker, dirty: DirtySet) {
+  // payload "<species>,<density>"; species 0 clears the disc
+  sc_i = ev.payload.find(",");
+  sc_sp = 0;
+  sc_dn = 30;
+  if sc_i != null {
+    sc_sp = ev.payload[..sc_i] as integer ?? 0;
+    sc_dn = ev.payload[sc_i + 1..] as integer ?? 30;
+  } else {
+    sc_sp = ev.payload as integer ?? 0;
+  }
+  dfit = fit_ordinal(sc_dn, 0, 100, "density");
+  if !dfit.ft_ok {
+    srv.send_to(ev.cid, "S:scatter refused — {fit_why(dfit)}");
+    println("editor: scatter refused — {fit_why(dfit)}");
+    return;
+  }
+  sfit = fit_nominal(sc_sp, hex_mesh::SPECIES_BUSH, "species");
+  if !sfit.ft_ok {
+    srv.send_to(ev.cid, "S:scatter refused — {fit_why(sfit)}");
+    println("editor: scatter refused — {fit_why(sfit)}");
+    return;
+  }
+  (vhx_q, vhx_r) = px_to_hex(wk.wk_x, wk.wk_z);
+  nv = scatter(wld, vhx_q, vhx_r, SCATTER_R, sc_sp, sc_dn);
+  mark_dirty(dirty, vhx_q, vhx_r, SCATTER_R + 1);
+  srv.send_to(ev.cid, "S:{say_scattered(nv, sc_sp, sc_dn)}");
+  println("editor: scattered {nv} of species {sc_sp} at density {sc_dn}");
+}
+
+// A step of the frame loop, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn show_part(wld: VoxelWorld, in_part: boolean, part_name: text, srv: Server, tracing: boolean, disp_key_in: text, disp_tau_in: integer, part_disp_in: VoxelWorld) -> (text, integer, VoxelWorld) {
+  disp_key = disp_key_in;
+  disp_tau = disp_tau_in;
+  part_disp = part_disp_in;
+  if in_part && (wld.w_tau != disp_tau || hex_voxel::world_sections_key(wld) != disp_key) {
+    disp_t0 = ticks();
+    // ⚠ THE OPEN PART IS EXPANDED AS A PART, NOT AS A LIST OF INSTANCES. The
+    // first version walked `part_instances(wld)` and expanded each one — which
+    // derives every cell correctly and loses every BOUND leaf, because a binding
+    // belongs to the frame and not to the instance it hangs on. Measured in the
+    // editor: a doorway opened, its threshold appeared, and its door was drawn
+    // nowhere with no refusal anywhere to say why. `part_expand_of` is the
+    // in-memory entry, and it is the same shape `part_cycle_of` needed for the
+    // same reason — the library's entry takes a NAME and a gesture holds a WORLD.
+    part_disp = wld;
+    disp_meshes: vector<hex_part::MeshAt> = [];
+    disp_n = 0;
+    disp_ex = hex_part::part_expand_of(part_disp, parts_root(), wld, 0);
+    if disp_ex.ex_code == hex_part::EX_OK {
+      disp_n = disp_ex.ex_cols;
+      for disp_mm in disp_ex.ex_meshes { disp_meshes += [disp_mm]; }
+    } else {
+      srv.broadcast("S:'{part_name}' is not fully drawn — "
+                  + "({disp_ex.ex_code}) {disp_ex.ex_why}");
+    }
+    disp_tau = wld.w_tau;
+    disp_key = hex_voxel::world_sections_key(wld);
+    // ── AND THE OTHER BODY GOES OUT — plan 17 `A5.2` ────────────────────
+    //
+    // ⚠ THE DISPLAY WORLD CANNOT HOLD A MESH, so the meshes ride beside it.
+    // Collected here rather than in the flush because they are derived from the
+    // same expansion, once per edit, and a second walk would be a second answer
+    // that can disagree with the first.
+    //
+    // ⚠ EVERY SLOT IS RE-SENT, INCLUDING THE EMPTY ONES. A leaf that was
+    // unbound leaves its mesh on the client for ever otherwise — the same
+    // stale-geometry trap `A7.3a` met when a part opened over a world, and the
+    // reason `44:` marks every loaded chunk dirty.
+    // ⚠ A CELL LIMB HAS NO SKIN, AND IT IS COUNTED RATHER THAN SKIPPED — plan 17
+    // `A8.1`. `expand` now hands back a placement for a BOUND part whatever its
+    // body is, so `ma_mesh` is empty whenever the limb is made of cells and
+    // `ma_part` is the handle to mesh instead. Meshing it is `A8.2`; until then
+    // the honest thing is to say how many the picture is missing, because a
+    // silent skip reads as *there was nothing there* — which is the same trap the
+    // cap below already avoids, and this tree's own rule about a count of zero.
+    disp_drawn = 0;
+    disp_unskinned = 0;
+    disp_want = 0;
+    for disp_m in disp_meshes {
+      if disp_m.ma_mesh == "" {
+        // ── ⚠ A CELL LIMB IS MESHED FROM ITS OWN CELLS — plan 17 `A8.2` ────
+        //
+        // `A8.1` left this counted and undrawn. The part named by `ma_part` is
+        // loaded and meshed by `part_body_meshes` — the same call the catalogue
+        // thumbnail makes, so a door and its own picture cannot disagree — and
+        // each surface is posed by `posed_mesh`, which is body-agnostic: it
+        // swings about the hinge, turns by the facing and translates to the
+        // composed origin, and never asked where the triangles came from.
+        //
+        // ⚠ ITS SURFACES KEEP THEIR OWN COLOURS rather than taking the prop's.
+        // A cell-built door IS the material it was authored in, and every
+        // picture gate classifies on chromaticity — drawing it as `frame` would
+        // put a door and a statue in one bucket for no reason but the body it
+        // happens to have.
+        //
+        // ⚠ AND A CELL LIMB TAKES ONE SLOT PER SURFACE, not one per limb. A
+        // one-hex leaf is one or two; the cap below counts what was actually
+        // sent, so the message stays true whichever body reached it.
+        if disp_m.ma_part == "" {
+          disp_unskinned = disp_unskinned + 1;
+        } else {
+          disp_lw = world_load(part_path(disp_m.ma_part));
+          if disp_lw.wl_code != WL_OK {
+            println("editor: part display — limb '{disp_m.ma_part}' will not load "
+                  + "({disp_lw.wl_code}) {disp_lw.wl_detail}");
+            disp_unskinned = disp_unskinned + 1;
+          } else {
+            disp_body = hex_mesh::part_body_meshes(disp_lw.wl_world);
+            if len(disp_body) == 0 {
+              // ⚠ SAID, NOT SWALLOWED. A limb with neither a mesh nor a cell is
+              // what `A3.1`'s *empty part* refusal already forbids on save, so
+              // reaching here means the library changed under a live editor.
+              println("editor: part display — limb '{disp_m.ma_part}' has no body to draw");
+              disp_unskinned = disp_unskinned + 1;
+            }
+            disp_want = disp_want + len(disp_body);
+            for disp_pb in disp_body {
+              if disp_drawn < PART_MESH_MAX {
+                disp_bs = hex_mesh::surface_at(disp_pb.ps_surface);
+                srv.broadcast("M:{PART_MESH_BASE + disp_drawn};0;"
+                  + "{hex_mesh::mesh_wire(posed_mesh(disp_pb.ps_mesh, disp_m), disp_bs.sf_r, disp_bs.sf_g, disp_bs.sf_b)}");
+                disp_drawn = disp_drawn + 1;
+              }
+            }
+          }
+        }
+      } else {
+        disp_want = disp_want + 1;
+        if disp_drawn < PART_MESH_MAX {
+        disp_gl = load_glb(hex_part::mesh_file(parts_root(), disp_m.ma_mesh));
+        if disp_gl.gr_code != GR_OK {
+          println("editor: part display — '{disp_m.ma_mesh}' will not load "
+                + "({disp_gl.gr_code}) {disp_gl.gr_detail}");
+        } else {
+          disp_ps = hex_mesh::surface_at(hex_mesh::prop_surface());
+          srv.broadcast("M:{PART_MESH_BASE + disp_drawn};0;"
+            + "{hex_mesh::mesh_wire(posed_mesh(disp_gl.gr_mesh, disp_m), disp_ps.sf_r, disp_ps.sf_g, disp_ps.sf_b)}");
+          disp_drawn = disp_drawn + 1;
+        }
+        }
+      }
+    }
+    // ⚠ THE CAP IS COUNTED IN SLOTS NOW, NOT IN PLACEMENTS — `A8.2`. A `.glb`
+    // limb takes one slot and a cell limb takes one PER SURFACE, so *how many
+    // placements are there* stopped being the same question as *what did not
+    // fit*. `disp_want` is what the loop would have sent with an unbounded block,
+    // and the difference is what an author is actually missing.
+    //
+    // ⚠ SAID, NOT SWALLOWED — a silent cap reads as *that is all there is*.
+    // ⚠ COUNTED AS THE LOOP GOES, NOT BY WALKING IT AGAIN. A second pass would
+    // re-`world_load` every limb once per edit, which is the cost `part_expand`
+    // refuses on the same grounds — a parse per placement per edit is not a price
+    // a per-edit path can pay.
+    if disp_want > PART_MESH_MAX {
+      srv.broadcast("S:{disp_want - PART_MESH_MAX} limb surface(s) are not drawn "
+                  + "— the reserved block holds {PART_MESH_MAX}");
+    }
+    // What is left here is a limb with NEITHER body, or one whose part would not
+    // load. `A8.1`'s *cell-bodied and not drawn yet* is gone: they are drawn.
+    if disp_unskinned > 0 {
+      srv.broadcast("S:{disp_unskinned} bound limb(s) have no body that can be "
+                  + "drawn — no mesh, and no part whose cells load");
+    }
+    for disp_c in disp_drawn..PART_MESH_MAX {
+      srv.broadcast("M:{PART_MESH_BASE + disp_c};0;");
+    }
+    if tracing {
+      println("editor: part display rebuilt — {disp_n} derived columns over "
+            + "{len(part_disp.w_chunks)} chunks in {(ticks() - disp_t0) / 1000 ?? 0} ms");
+    }
+  }
+  (disp_key, disp_tau, part_disp)
+}
+
+// A step of the frame loop, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn flush_dirty(wld: VoxelWorld, dirty: DirtySet, clients: vector<Client>, in_part: boolean, loaded: vector<integer>, part_disp: VoxelWorld, sess: EditSession, srv: Server, trigs: vector<Trigger>, g_held_in: integer, g_sent_in: integer) -> (integer, integer) {
+  g_held = g_held_in;
+  g_sent = g_sent_in;
+  if len(dirty.items) != 0 {
+    t_flush = ticks();
+    nrebuilt = 0;
+    // ── A REBUILD IS ONE TRANSACTION (`Z:1` … `Z:0`) ──────────────────────
+    //
+    // ⚠ THE GROUND HAS NO SKIRTS. `chunk_mesh_mat` emits a cell as a fan and
+    // nothing vertical, because the corner means make neighbouring chunks meet
+    // exactly — which they do, once BOTH have been rebuilt. In between, the
+    // step between a new chunk and its stale neighbour is not a shading seam
+    // but an actual GAP, and you see sky through the hill you are raising.
+    //
+    // Sending the batch back-to-back does not fix that: the client renders
+    // frames as the messages arrive, so it draws several partial states
+    // whatever order the server writes them in. The swap has to be atomic AT
+    // THE CLIENT, so the batch is bracketed and the client stages everything
+    // between the brackets and applies it in one go.
+    // ⚠ THE DIGEST GOES OUT AT THE HEAD, BEFORE ANY BULK FRAME, and that is the
+    // whole of its "high priority": one WebSocket is FIFO, so priority is an
+    // ORDERING discipline and not a flag. A digest that waited behind a layer burst
+    // would be a fast check turned slow without a line changing.
+    srv.broadcast("Z:1");
+    for dc2 in dirty.items {
+      live = false;
+      for lid2 in loaded { if lid2 == dc2.id { live = true; } }
+      if live {
+        // ⚠ THE VOXELS GO FIRST, INSIDE THE SAME `Z:` BRACKET as the meshes. A
+        // rebuild is one transaction to the client — a chunk swapped in beside a
+        // stale neighbour leaves a real gap — and the cache is part of that instant
+        // rather than a thing that catches up afterwards.
+        // ⚠ THE CACHE AND THE MESH COME FROM ONE STORE, and in part mode that is
+        // the DISPLAY world (`A7.3f`). Sending the layers from the authored part
+        // and the mesh from the expansion would put the client's own derived
+        // ground a whole instance away from the server's — which is precisely
+        // what `S3`'s checksum exists to catch, so it would go red as a *cache*
+        // disagreement and name nothing about instances.
+        if in_part {
+          send_layers(srv, part_disp, dc2.cx, dc2.cz);
+        } else {
+          send_layers(srv, wld, dc2.cx, dc2.cz);
+        }
+        dms = if in_part {
+                hex_mesh::chunk_meshes_all(dc2.cx, dc2.cz, part_disp, false, sess.es_runs, sess.es_roofs,
+                  sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
+                  sess.es_props, sess.es_slabs, sess.es_holes)
+              } else {
+                hex_mesh::chunk_meshes_all(dc2.cx, dc2.cz, wld, false, sess.es_runs, sess.es_roofs,
+                  sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
+                  sess.es_props, sess.es_slabs, sess.es_holes)
+              };
+        dm = hex_mesh::chunk_mesh_slot(dms, 0);
+        // ⚠ S3: the checksum of the ground mesh THIS SERVER just built, so the
+        // client can derive its own from its cache and prove it is the same one.
+        // Not a count and not a picture: a mesh with the right number of vertices
+        // in the wrong places is exactly the failure this exists to catch.
+        srv.broadcast("Q:{dc2.cx},{dc2.cz},{hex_mesh::mesh_crc(dm)}");
+        // S4 — the ~1 MB of ASCII floats this line used to broadcast unconditionally.
+        gn2 = send_ground(srv, clients,
+                "M:{dc2.id * SURFACES + MESH_FIGURE_MAX + 1};{ground_ramp()};{hex_mesh::mesh_wire(dm, GRASS_R, GRASS_G, GRASS_B)}");
+        if gn2 > 0 {
+          send_ground(srv, clients,
+            "T:{dc2.id * SURFACES + MESH_FIGURE_MAX + 1};{hex_mesh::mat_wire(mat4_identity())}");
+        }
+        g_sent = g_sent + gn2;
+        g_held = g_held + (len(clients) - gn2);
+        send_surfaces(srv, dc2.id, dms);
+        nrebuilt = nrebuilt + 1;
+      }
+    }
+    srv.broadcast("Z:0");
+    dirty.items = [];
+    if nrebuilt != 0 {
+      println("editor: rebuilt {nrebuilt} chunks in "
+              + "{(ticks() - t_flush) / 1000 ?? 0} ms");
+      // Say it on the wire, not only to the console. A client — a gate above
+      // all — can otherwise learn that the WORLD changed (the load is
+      // acknowledged) but never that the PICTURE caught up, and the two are
+      // several ticks apart. Every mesh-reading gate that "settled" on a value
+      // was really settling on the last one, and `persist` did it about one run
+      // in five. This is the missing half of that handshake.
+      srv.broadcast("S:rebuilt {nrebuilt} chunks");
+      // Anchors are re-resolved HERE, where geometry has just changed, so a
+      // trigger cannot be left pointing at a world that no longer exists.
+      // The rule is `hex_editor`'s; SAYING it is the server's. The resolver
+      // returns what it found rather than broadcasting from inside a loop over
+      // geometry, which is what made the rule need a socket to be tested at all.
+      for tn in hex_editor::triggers_resolve(trigs, wld) {
+        if tn.tn_what == hex_editor::TG_BROKEN {
+          srv.broadcast("S:trigger {tn.tn_id} BROKEN — the ground it named is now "
+                      + "material {tn.tn_mat}");
+          println("editor: trigger {tn.tn_id} BROKEN");
+        } else {
+          srv.broadcast("S:trigger {tn.tn_id} followed to height {tn.tn_h}");
+          println("editor: trigger {tn.tn_id} followed to {tn.tn_h}");
+        }
+      }
+    }
+  }
+  (g_held, g_sent)
+}
+
+// A step of the frame loop, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn stream_ground(wld: VoxelWorld, clients: vector<Client>, hxa_q: integer, hxa_r: integer, in_part: boolean, part_disp: VoxelWorld, sess: EditSession, srv: Server, have_hex_in: boolean, loaded_in: vector<integer>, digest_coords_in: vector<DirtyChunk>, g_held_in: integer, g_sent_in: integer, last_hq_in: integer, last_hr_in: integer) -> (boolean, vector<integer>, vector<DirtyChunk>, integer, integer, integer, integer) {
+  have_hex = have_hex_in;
+  loaded = loaded_in;
+  digest_coords = digest_coords_in;
+  g_held = g_held_in;
+  g_sent = g_sent_in;
+  last_hq = last_hq_in;
+  last_hr = last_hr_in;
+  if !have_hex || hxa_q != last_hq || hxa_r != last_hr {
+    have_hex = true;
+    last_hq = hxa_q;
+    last_hr = hxa_r;
+
+    // ⚠ THE LEVEL STAMP USED TO BE HERE, AND ONLY BECAUSE `last_hq`/`last_hr`
+    // WERE — plan 22 `T1`. It is the walker's business, not the streamer's: it is
+    // keyed on the hex the WALKER entered, and this block is keyed on the hex the
+    // streaming set is a function of. They were the same integer pair and that is
+    // the whole of why they shared a block.
+    //
+    // ⚠ WHAT MOVED WITH IT IS ONE BEHAVIOUR: an `at` teleport into a new cell while
+    // levelling stamped a pad on arrival, with no tick at all. The tick after it
+    // does now. `cellar.keys` teleports four times with levelling ON and its world
+    // is `c96b2ce7a569fa2dd88577a71a507f48` either way — which is what says the
+    // difference is a pass of the pump and not a pad.
+    home = gm::chunk_of(hxa_q, hxa_r, CHUNK_SHIFT);
+    next_loaded: vector<integer> = [];
+    // ⚠ THE COORDS BESIDE THE IDS, because `enc_coord` packs and nothing unpacks.
+    // The digest needs `(cx, cz)` and this is the one loop that has them for the
+    // VISIBLE set — which is what the digest is of.
+    next_coords: vector<DirtyChunk> = [];
+    // STREAMING IS A TRANSACTION TOO. A chunk arriving beside one that is still
+    // being retired, or six surfaces of one chunk landing across two frames,
+    // is the same tear as a partial rebuild — the ground has no skirts either
+    // way. This is the second mesh path; the flush below is the first, and both
+    // now bracket what they publish.
+    sbatch = false;
+    added = 0;
+    for scz in home.cy - CHUNK_R..home.cy + CHUNK_R + 1 {
+      for scx in home.cx - CHUNK_R..home.cx + CHUNK_R + 1 {
+        if chunk_in_range(scx, scz, hxa_q, hxa_r) {
+          cid = gm::enc_coord(scx, scz);
+          next_loaded += [cid];
+          next_coords += [DirtyChunk { id: cid, cx: scx, cz: scz }];
+          seen = false;
+          for lz in loaded { if lz == cid { seen = true; } }
+          if !seen {
+            // Open the transaction on the FIRST add, not on every tick: the
+            // streaming pass runs each tick and almost always has nothing to
+            // say, so an unconditional bracket would be 30 empty pairs a second.
+            if !sbatch { srv.broadcast("Z:1"); sbatch = true; }
+            // The same store the flush uses, for the same reason — `A7.3f`.
+            if in_part {
+              send_layers(srv, part_disp, scx, scz);
+            } else {
+              send_layers(srv, wld, scx, scz);
+            }
+            cms = if in_part {
+                    hex_mesh::chunk_meshes_all(scx, scz, part_disp, false, sess.es_runs, sess.es_roofs,
+                      sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
+                      sess.es_props, sess.es_slabs, sess.es_holes)
+                  } else {
+                    hex_mesh::chunk_meshes_all(scx, scz, wld, false, sess.es_runs, sess.es_roofs,
+                      sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
+                      sess.es_props, sess.es_slabs, sess.es_holes)
+                  };
+            cmesh = hex_mesh::chunk_mesh_slot(cms, 0);
+            srv.broadcast("Q:{scx},{scz},{hex_mesh::mesh_crc(cmesh)}");
+            gn1 = send_ground(srv, clients,
+                    "M:{cid * SURFACES + MESH_FIGURE_MAX + 1};{ground_ramp()};{hex_mesh::mesh_wire(cmesh, GRASS_R, GRASS_G, GRASS_B)}");
+            g_sent = g_sent + gn1;
+            g_held = g_held + (len(clients) - gn1);
+            // ⚠ THE SAME FUNCTION AS THE FLUSH, WHICH IT SAID IT WAS AND WAS NOT.
+            // This comment used to read *"the same loop as the flush, over the same
+            // list, in the same order"* over a copy that wrote the ramp as a literal
+            // `0` where the flush asked `surface_ramp` — so water was flat when a
+            // chunk streamed in and depth-ramped after any edit near it.
+            send_surfaces(srv, cid, cms);
+            // ⚠ THE GROUND'S PLACEMENT IS BROADCAST, not sent with its mesh. A
+            // deriving client installs its OWN ground under this id and still
+            // needs the transform; the mesh above is the one thing it is spared.
+            srv.broadcast("T:{cid * SURFACES + MESH_FIGURE_MAX + 1};{hex_mesh::mat_wire(mat4_identity())}");
+            added = added + 1;
+          }
+        }
+      }
+    }
+    dropped = 0;
+    for lz2 in loaded {
+      still = false;
+      for nz in next_loaded { if nz == lz2 { still = true; } }
+      // EVERY surface retires together: each rides on an offset id and would
+      // otherwise linger on the client — a strip of road, or a fence, floating
+      // where its ground used to be.
+      //
+      // ⚠ THIS WAS SIX HAND-WRITTEN LINES AND THE SEVENTH SURFACE WAS ADDED
+      // WITHOUT IT. Every floor of every chunk the streamer dropped stayed on the
+      // client for ever, which `stream.mjs` caught as **82 live chunks against a
+      // draw radius that holds about 50** — the stale ids kept counting. A
+      // hand-unrolled list is a place to forget one; the loop is the same claim
+      // the constant already makes, so adding an eighth surface cannot miss it.
+      if !still {
+        if !sbatch { srv.broadcast("Z:1"); sbatch = true; }
+        for xsurf in 1..(SURFACES + 1) {
+          srv.broadcast("X:{lz2 * SURFACES + MESH_FIGURE_MAX + xsurf}");
+        }
+        dropped = dropped + 1;
+      }
+    }
+    loaded = next_loaded;
+    digest_coords = next_coords;
+    if sbatch { srv.broadcast("Z:0"); }
+    if added != 0 || dropped != 0 {
+      println("editor: hex ({last_hq},{last_hr}) — +{added} −{dropped} chunks, "
+              + "{len(loaded)} live");
+    }
+  }
+  (have_hex, loaded, digest_coords, g_held, g_sent, last_hq, last_hr)
+}
+
+// A step of the frame loop, moved out of `main` (loft C149: a function binds at most 300 locals,
+// and `main` held all of them).  Behaviour unchanged.
+fn publish_move(moved: boolean, hd: float, srv: Server, wk: Walker, live_clients_in: integer) -> integer {
+  live_clients = live_clients_in;
+  if moved {
+    // One stride is half a cycle, so the phase advances by π per stride.
+    phase = wk.wk_walked / (STRIDE_M / WU_PER_M ?? 1.0) ?? 0.0;
+    swing = sin(phase * PI) * LEG_SWING;
+    aswing = sin(phase * PI) * ARM_SWING;
+    bmat = body_at(wk.wk_x, wk.wk_y, wk.wk_z, wk.wk_yaw);
+    hipz = hd * 0.42;
+    shz = hd * 2.0 * 0.5 + hd * 0.16;
+    t_body = "T:{PART_BODY};{hex_mesh::mat_wire(bmat)}";
+    t_leg_l = "T:{PART_LEG_L};{hex_mesh::mat_wire(limb_at(bmat, 0.0, hip_wu(), 0.0 - hipz, swing))}";
+    t_leg_r = "T:{PART_LEG_R};{hex_mesh::mat_wire(limb_at(bmat, 0.0, hip_wu(), hipz, 0.0 - swing))}";
+    t_arm_l = "T:{PART_ARM_L};{hex_mesh::mat_wire(limb_at(bmat, 0.0, shoulder_wu(), 0.0 - shz, 0.0 - aswing))}";
+    t_arm_r = "T:{PART_ARM_R};{hex_mesh::mat_wire(limb_at(bmat, 0.0, shoulder_wu(), shz, aswing))}";
+    fogw = fog_wire(wk.wk_x, wk.wk_y, wk.wk_z);
+    // ⚠ A CLOSED TAB IS INVISIBLE TO THIS LOOP. `server`'s own docs say it:
+    // disconnect events (kind 2) are "skipped internally", so `poll_event`
+    // never reports one, and `send_to`'s boolean is "true on success" —
+    // success meaning the frame was QUEUED, not that the peer is still there.
+    // Measured: a client that closed four seconds earlier still took `true`
+    // from every send. There is no prompt liveness signal to be had here.
+    //
+    // So do not ask. The six SHARED frames go through `broadcast`, which
+    // iterates the library's own active-client set in Rust — a departed client
+    // is not in it, by construction, and nothing here has to track departures
+    // to get that right.
+    //
+    // The camera cannot join them: it is solved per client, because each one
+    // has its own aspect ratio. That one frame still goes by `cid`, and a
+    // stale entry costs exactly that — one frame a tick, bounded by the
+    // high-water mark of concurrent clients, because the library REUSES a
+    // freed slot (measured: five sequential clients all came back as cid 0,
+    // and the list stayed at one entry).
+    live_clients = srv.broadcast(fogw);
+    srv.broadcast(t_body);
+    srv.broadcast(t_leg_l);
+    srv.broadcast(t_leg_r);
+    srv.broadcast(t_arm_l);
+    srv.broadcast(t_arm_r);
+  }
+  live_clients
+}
+
 fn main() {
   // The probe runs the mesh code and nothing else — no socket, no client.
   if env_variable("EDITOR_PROBE") == "fit" { probe_fit(); return; }
@@ -3776,7 +5431,7 @@ fn main() {
   prof_n: vector<integer> = [];
   prof_us: vector<integer> = [];
   prof_tau: vector<integer> = [];
-  for prof_init in 0..PROF_SLOTS { prof_n += [0]; prof_us += [0]; prof_tau += [0]; }
+  for _ in 0..PROF_SLOTS { prof_n += [0]; prof_us += [0]; prof_tau += [0]; }
   prof_on = false;             // `27:2` arms it; off, the hook is one comparison
   // ⚠ NOTHING KEPT THE WORLD'S NAME. `8:` and `9:` took one and forgot it, so the
   // editor could not answer "what am I working on" — the first question §C1 asks
@@ -4046,289 +5701,7 @@ fn main() {
           wk.wk_stick_s = (mv_parts[1] ?? "").trim() as float ?? 0.0;
           wk.wk_stick_t = (mv_parts[2] ?? "").trim() as float ?? 0.0;
         } else if ev.msg_id == MSG_SAVE {
-          // ⚠ THE ONE GESTURE THAT CAN LOSE SOMETHING WHILE A PART IS OPEN, so its
-          // guard comes with the mode rather than with the fence (`A7.3b`). In part
-          // mode `wld` IS the part, and `8:<world name>` would write four chunks of
-          // cottage over the world file of that name — data loss on disk, from a
-          // message that looks like the save you meant. Everything else part mode
-          // can reach is in memory and goes when the mode closes.
-          //
-          // A part's own save is `A7.3c`; until it exists the honest answer is that
-          // there is no save here, said out loud rather than done quietly.
-          if in_part {
-            // ── THE PART'S OWN SAVE — plan 17 `A7.3c` ──────────────────────
-            //
-            // ⚠ §P2: A PART IS SAVED THE WAY A WORLD IS SAVED, BECAUSE IT IS ONE.
-            // So this is not a second message — the MODE decides the root, which
-            // is the same rule that already decides where a raise lands. One rule
-            // for *which store am I touching* beats two, and the cost is stated:
-            // a client that saves without checking the mode writes a part.
-            //
-            // ⚠ AND THE SECTIONS COME ALONG BECAUSE THEY ARE IN THE STORE, not
-            // because anything here carries them. `PART`, `ANCH`, `SOCK`, `FITS`,
-            // `INST` and `MESH` live in `w_sections` and `world_save` writes them;
-            // every gesture this editor has writes CELLS. That is the claim
-            // `lib/hex_part/tests/save_edit.loft` pins, with a dropped section and
-            // a changed byte as its controls — a part that saved its cells
-            // perfectly and lost its name would still round-trip every cell.
-            //
-            // An empty payload saves over the part that is open; a name saves
-            // under that name and keeps editing it, which is what makes a part
-            // that did not exist before possible (`A7.3e`).
-            sv_name = part_name;
-            if ev.payload != "" { sv_name = ev.payload; }
-            // ⚠ AND THE FENCE IS NOW ABOUT MORE THAN `..` — plan 17 `A7.3e`.
-            // `8:a/b/c` used to be accepted: the file landed on disk, the save
-            // reported success, and `part_list` walks ONE level — so the part was
-            // in the library and never in the catalogue, placeable by nothing.
-            // `hex_part::part_name_ok` is the inverse of the lister, with the
-            // tests that write a file and then ask it.
-            sv_nmc = hex_part::part_name_ok(sv_name);
-            if sv_nmc.nk_code != hex_part::PN_OK {
-              srv.send_to(ev.cid, "S:part save refused — {sv_nmc.nk_why}");
-              println("editor: part save refused — {sv_nmc.nk_why}");
-            } else {
-              // ⚠ `OWNER_ANY`, AND THE OWNER GUARD IS DEFERRED WITH A NUMBER.
-              // `X2` looked like exactly this case — a box running a human
-              // session, a gate suite and more than one agent, where two
-              // processes writing one part file corrupts rather than errors — so
-              // this was `world_save_as(…, port)` first. Measured, it costs the
-              // property `make parts` rests on: the owner is a field IN the file,
-              // so stamping it rewrites the bytes of a part nobody edited, and
-              // opening `house/cottage` and saving it would leave a diff that
-              // `make parts` then reverts. The null-edit gate caught it on its
-              // first run. A guard that dirties a committed file to protect it is
-              // the wrong trade at this size; it wants the save to know whether
-              // anything was authored, which is `A7.3d`'s neighbourhood.
-              // ── §P8's *"checked on save"*, at last — plan 17 `A7.3d`, and it
-              // is what closes `A3.4`.
-              //
-              // ⚠ BEFORE THE WRITE, WHICH IS THE WHOLE POINT. A refusal that
-              // rolled a bad file back would already have replaced a good one,
-              // and any failure in the middle leaves the library holding the
-              // thing the check refused. So the candidate is judged in memory
-              // and the file is never opened.
-              //
-              // ⚠ AND ABOUT THE NAME IT IS ABOUT TO TAKE, not the name it came
-              // from. `part_cycle` walks what is ON DISK — the version this save
-              // is replacing — so it cannot see the cycle a SAVE-AS creates.
-              // `part_cycle_of` seeds the path with `sv_name`, which is the one
-              // element of context that separates *are its references sound*
-              // from *would this be a part that contains itself*.
-              //
-              // ⚠ REACHABLE TODAY, WITH NO INSTANCE GESTURE: open a frame and
-              // save it under the name of one of its own leaves.
-              sv_inst = part_instances(wld);
-              // ⚠ AND THE BINDINGS TOO — plan 17 `A7.3f3`. A binding is the second
-              // kind of edge in the same graph, and the walk followed only the
-              // first for as long as nothing could author one. Measured: a part
-              // bound into its own socket answered CY_OK and reached the renderer
-              // as a DEPTH overflow.
-              sv_bind = hex_part::part_bindings(wld);
-              sv_cyc = hex_part::part_cycle_of(parts_root(), sv_name, sv_inst.ir_items,
-                                               sv_bind.br_items);
-              sv_mesh = hex_part::part_mesh_loads(parts_root(), wld);
-              // ⚠ AND THE WALL PROFILE'S SURFACE, WHICH `hex_part` CANNOT JUDGE —
-              // plan 17 `A8.8`, §P9.13. The list is `hex_mesh::surfaces()` and
-              // `hex_mesh` -> `hex_editor` -> `hex_part`, so a check inside the
-              // part package closes a dependency cycle. Here the list is in
-              // scope, and here is where an author is still holding the part —
-              // `part_mesh_loads`' own bargain for a dangling `.glb`, reached
-              // from the other direction. The mesher's fallback for a name it
-              // cannot route is `wall`, which is the only honest thing an
-              // unrouted name can become; this is what stops one being SAVED.
-              sv_wall = hex_part::part_wall(wld);
-              sv_wsurf = sv_wall.wr_wall.wa_surface;
-              sv_wbad = false;
-              if sv_wall.wr_code == hex_part::MR_OK && sv_wsurf != "" {
-                sv_wbad = hex_mesh::surface_index(sv_wsurf) < 0;
-              }
-              // ⚠ AND THE OPENING PROFILE'S KIND, for the WALL surface's reason —
-              // `A8.9`, §P9.14. `OP_ROUND` is `hex_editor`'s and `hex_part` cannot
-              // see it without closing a cycle, so the word is judged here.
-              sv_open = hex_part::part_open(wld);
-              sv_okind = sv_open.or_open.po_kind;
-              sv_obad = false;
-              sv_ospring = false;
-              if sv_open.or_code == hex_part::MR_OK {
-                sv_obad = hex_mesh::opening_kind_index(sv_okind) < 0;
-                // ⚠ A CURVED HEAD WITH NO SPRINGING IS A FLAT ONE WEARING ITS NAME.
-                // `opening_cuts` only strikes an arc when `op_spring >= 0`, so this
-                // would save clean, draw square, and leave its author looking for a
-                // renderer bug. `circle` too: it derives its centre from the
-                // springing, so without one it is a rectangle called an oculus.
-                if !sv_obad && sv_okind != "" && sv_okind != "flat"
-                   && sv_open.or_open.po_spring <= 0 { sv_ospring = true; }
-              }
-              if sv_inst.ir_code == MR_MALFORMED {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' has a damaged "
-                                  + "INST section: {sv_inst.ir_why}");
-                println("editor: part save refused — '{sv_name}' INST: {sv_inst.ir_why}");
-              } else if sv_cyc.cc_code != hex_part::CY_OK {
-                // The chain, never *"this part contains itself"* — §P8's own rule,
-                // because in a library of two hundred the author needs to know
-                // which reference to cut.
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' ({sv_cyc.cc_code}) "
-                                  + "{sv_cyc.cc_why}");
-                println("editor: part save refused — '{sv_name}' ({sv_cyc.cc_code}) {sv_cyc.cc_why}");
-              // ⚠ `MC_NONE` IS NOT A FAULT. Most parts name no mesh at all, and a
-              // check that refused them would refuse the whole cell family.
-              } else if sv_wall.wr_code == MR_MALFORMED {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' has a damaged "
-                                  + "WALL section: {sv_wall.wr_why}");
-                println("editor: part save refused — '{sv_name}' WALL: {sv_wall.wr_why}");
-              } else if sv_open.or_code == MR_MALFORMED {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' has a damaged "
-                                  + "OPEN section: {sv_open.or_why}");
-                println("editor: part save refused — '{sv_name}' OPEN: {sv_open.or_why}");
-              } else if sv_obad {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' cuts its doorways "
-                                  + "'{sv_okind}', which is not a head profile: "
-                                  + "flat round pointed segment circle");
-                println("editor: part save refused — '{sv_name}' head kind '{sv_okind}'");
-              } else if sv_ospring {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' asks for a "
-                                  + "'{sv_okind}' head and states no springing, which "
-                                  + "draws as a flat one");
-                println("editor: part save refused — '{sv_name}' '{sv_okind}' with no spring");
-              } else if sv_wbad {
-                // ⚠ THE SIX ARE NAMED IN THE REFUSAL. A part reaches this by being
-                // hand-edited or written by something else, and its author needs
-                // the spellings rather than the fact that theirs is not one.
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' draws its walls in "
-                                  + "'{sv_wsurf}', which is not a surface a panel can be "
-                                  + "routed into: tree roof wall floor frame soffit");
-                println("editor: part save refused — '{sv_name}' wall surface '{sv_wsurf}'");
-              } else if sv_mesh.mc_code != hex_part::MC_OK
-                     && sv_mesh.mc_code != hex_part::MC_NONE {
-                // ⚠ THE OTHER HALF OF `A3.4`, and until now `part_mesh_loads` was
-                // called by `make parts` and by nothing at load time. A library
-                // shipping a part whose `.glb` went away is caught here, which is
-                // the only place an author is still holding it.
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' names a mesh that "
-                                  + "will not load ({sv_mesh.mc_code}) {sv_mesh.mc_why}");
-                println("editor: part save refused — '{sv_name}' mesh ({sv_mesh.mc_code}) "
-                      + "{sv_mesh.mc_why}");
-              } else if sv_mesh.mc_code == hex_part::MC_OK
-                     && skin_check(wld).kc_code == hex_part::KC_SHORT {
-                // ── ⚠ A RETURNED SKIN MUST COVER THE BLOCKOUT — `A8.7`, §P9.11 ──
-                //
-                // The part names a mesh AND has cells: the cells are what can be
-                // struck and the mesh is what can be seen, so the hitbox has to stay
-                // inside the silhouette. ⚠ **Growth is not checked, and that is the
-                // rule rather than a gap** — §P9.11 replaced §P9.5's *matches the
-                // exported extents* precisely because cloth, hair and capes are
-                // supposed to reach past the hitbox.
-                //
-                // ⚠ AND IT IS REFUSED, NEVER RESCALED. Scaling the skin to cover the
-                // cells would move the one thing §P9.11 says may never move, and do
-                // it silently.
-                sv_fit = skin_check(wld);
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}': {sv_fit.kc_why}");
-                println("editor: part save refused — '{sv_name}' skin {sv_fit.kc_why}");
-              } else {
-              // ── A NEW FAMILY IS A THING AN AUTHOR MAKES — plan 17 `A7.3e` ──
-              //
-              // ⚠ AND WITHOUT THIS THE SAVE LIED. `file(path)` on a path whose
-              // directory is missing hands back a usable handle, every write goes
-              // to stderr as `file open error … (os error 2)`, and `world_save`
-              // returned `WS_OK` — so `8:newfam/thing` answered *"saved — 1
-              // chunks, 2 sections"*, renamed the subject line and re-anchored the
-              // edit clock over a file that was never created. `hex_voxel` now
-              // answers `WS_IO` (it compares the file's length against the
-              // format's own `SZ_*`), and the directory is made here, because
-              // *which directories exist* is the consumer's business and *did the
-              // bytes land* is the library's.
-              //
-              // ⚠ IT IS `mkdir_all` AND NOT A REFUSAL. The acceptance test for
-              // this whole plan is *a house authored end-to-end without touching
-              // loft*; sending the author to a shell to make `house/` is exactly
-              // the seam that fails. The name fence above is what keeps this from
-              // scattering directories: at most one level, and never `..`.
-              sv_dir = hex_part::part_dir(parts_root(), sv_name);
-              sv_mk = mkdir_all(sv_dir);
-              if !sv_mk.ok() {
-                srv.send_to(ev.cid, "S:part save refused — cannot make the family "
-                                  + "directory for '{sv_name}'");
-                println("editor: part save refused — mkdir failed for '{sv_name}'");
-              } else {
-              // ── THE NEW PART TAKES THE NEW HANDLE'S LEAF AS ITS NAME ────────
-              //
-              // ⚠ A SAVE-AS USED TO CARRY THE ANCESTOR'S `PART.name`, so
-              // `house/cottage` saved as `house/annexe` announced itself as
-              // *'cottage'* at every placement and both rows of the catalogue
-              // claimed one name. §C2 says a name is unique per kind and that an
-              // unnamed thing gets one that is honest about being generated; the
-              // leaf of the handle the author just typed is exactly that.
-              //
-              // ⚠ ONLY WHEN THE HANDLE MOVED, which is what keeps `A7.3c`'s null
-              // edit byte-identical: `8:` over the part that is open changes
-              // nothing, so it writes nothing.
-              // ⚠ AND ONLY WHEN THERE IS A `PART` SECTION TO EDIT. A part without
-              // one has no kind either, and inventing a kind to carry a name would
-              // be the server composing content — `place_part` already falls back
-              // to the handle for exactly this case.
-              sv_renamed = false;
-              sv_was = "";
-              sv_pm = part_meta(wld);
-              if sv_name != part_name && sv_pm.mr_code == MR_OK {
-                sv_was = sv_pm.mr_meta.pm_name;
-                sv_renamed = true;
-                part_set_meta(wld, hex_part::PartMeta { pm_kind: sv_pm.mr_meta.pm_kind,
-                                                        pm_name: sv_name.basename(),
-                                                        pm_desc: sv_pm.mr_meta.pm_desc });
-              }
-              sv_code = world_save(wld, part_path(sv_name), []);
-              // ⚠ A SAVE THAT DID NOT HAPPEN LEAVES THE PART AS IT WAS FOUND,
-              // which is `A7.3d`'s rule extended past the checks to the write. The
-              // edit CLOCK does not come back — it is monotonic on purpose — so a
-              // failed save-as reports the rename as work discarded, which is the
-              // honest direction to be wrong in.
-              if sv_code != WS_OK && sv_renamed {
-                part_set_meta(wld, hex_part::PartMeta { pm_kind: sv_pm.mr_meta.pm_kind,
-                                                        pm_name: sv_was,
-                                                        pm_desc: sv_pm.mr_meta.pm_desc });
-              }
-              if sv_code == WS_CONCURRENT {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' was last written "
-                                  + "by another editor (code {sv_code})");
-                println("editor: part save refused — '{sv_name}' held by another writer");
-              } else if sv_code == WS_IO {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' did not reach the "
-                                  + "disk; nothing was written (code {sv_code})");
-                println("editor: part save refused — '{sv_name}' never reached the disk");
-              } else if sv_code != WS_OK {
-                srv.send_to(ev.cid, "S:part save refused — '{sv_name}' (code {sv_code})");
-                println("editor: part save refused — '{sv_name}' (code {sv_code})");
-              } else {
-                // ⚠ THE CLOCK IS RE-ANCHORED HERE, so a close after a save reports
-                // what was discarded SINCE the save rather than since the open. The
-                // number is the whole honesty of the close message; measured from
-                // the wrong point it would announce throwing away work that is on
-                // disk.
-                part_name = sv_name;
-                part_tau0 = wld.w_tau;
-                part_sig0 = hex_voxel::world_sections_key(wld);
-                srv.broadcast(hud_wire(in_part, world_name, part_name, cam_mode,
-                                       wk.wk_levelling, roading, tracing,
-                                     hex_editor::open_kind_here(sess, wld, wk.wk_x, wk.wk_z)));
-                srv.send_to(ev.cid, "S:part '{sv_name}' saved — {len(wld.w_chunks)} chunks, "
-                                  + "{len(wld.w_sections)} sections");
-                println("editor: part '{sv_name}' saved — {len(wld.w_chunks)} chunks, "
-                      + "{len(wld.w_sections)} sections");
-              }
-              }
-              }
-            }
-          } else {
-            scode = world_save(wld, world_path(ev.payload), []);
-            nch = len(wld.w_chunks);
-            if scode == 0 { world_name = ev.payload; }
-            srv.send_to(ev.cid, "S:saved {nch} chunks to {ev.payload} (code {scode})");
-            srv.broadcast(hud_wire(in_part, world_name, part_name, cam_mode, wk.wk_levelling, roading, tracing,
-                                     hex_editor::open_kind_here(sess, wld, wk.wk_x, wk.wk_z)));
-            println("editor: saved {nch} chunks -> {ev.payload} (code {scode})");
-          }
+          (part_name, part_sig0, part_tau0) = on_save(ev, srv, wld, sess, wk, cam_mode, in_part, roading, tracing, world_name, part_name, part_sig0, part_tau0);
         } else if ev.msg_id == MSG_LOAD && in_part {
           // ⚠ THE SECOND GUARD THAT COMES WITH THE MODE. A load in part mode would
           // put a WORLD into the store the subject line calls a part, and the mode
@@ -4339,236 +5712,9 @@ fn main() {
                             + "close it with 44: first");
           println("editor: load refused — in part mode ('{part_name}')");
         } else if ev.msg_id == MSG_BIND {
-          // ── THE BIND GESTURE — plan 17 `A7.3f3` ─────────────────────────────
-          if !in_part {
-            srv.send_to(ev.cid, "S:bind refused — not editing a part; open one with 44:");
-          } else {
-            bg_c1 = ev.payload.find(",");
-            if bg_c1 == null {
-              srv.send_to(ev.cid, "S:bind refused — say <instance>,<socket>,<part>");
-            } else {
-              bg_itxt = ev.payload[..bg_c1];
-              bg_rest = ev.payload[bg_c1 + 1..];
-              bg_c2 = bg_rest.find(",");
-              bg_sock = bg_rest;
-              bg_part = "";
-              if bg_c2 != null {
-                bg_sock = bg_rest[..bg_c2];
-                // ⚠ THE TAIL, AND NOT A THIRD SPLIT. A part handle may contain a
-                // comma, so everything after the second one is the handle.
-                bg_part = bg_rest[bg_c2 + 1..];
-              }
-              bg_i = bg_itxt.trim() as integer?;
-              bg_ir = hex_part::part_instances(wld);
-              bg_insts = bg_ir.ir_items;
-              bg_br = hex_part::part_bindings(wld);
-              if bg_i == null {
-                srv.send_to(ev.cid, "S:bind refused — '{bg_itxt}' is not an instance number");
-              } else if bg_i < 0 || bg_i >= len(bg_insts) {
-                srv.send_to(ev.cid, "S:bind refused — '{part_name}' has {len(bg_insts)} "
-                                  + "instances, so there is no {bg_i}");
-              } else if bg_sock == "" {
-                srv.send_to(ev.cid, "S:bind refused — a binding needs a socket name");
-              } else if bg_br.br_code == MR_MALFORMED {
-                srv.send_to(ev.cid, "S:bind refused — '{part_name}' has a damaged BIND "
-                                  + "section: {bg_br.br_why}");
-              } else {
-                bg_inst = bg_insts[bg_i] ?? hex_part::PartInst {};
-                bg_frame = bg_inst.pi_part;
-                // The list this gesture would write: every binding that is not
-                // this (instance, socket), plus the new one if there is a part.
-                bg_next: vector<hex_part::Binding> = [];
-                bg_had = false;
-                for bg_old in bg_br.br_items {
-                  if bg_old.bd_inst == bg_i && bg_old.bd_socket == bg_sock {
-                    bg_had = true;
-                  } else {
-                    bg_next += [bg_old];
-                  }
-                }
-                if bg_part == "" {
-                  // ── THE UNBIND ────────────────────────────────────────────
-                  if !bg_had {
-                    srv.send_to(ev.cid, "S:bind refused — instance {bg_i} has nothing "
-                                      + "in '{bg_sock}' to take out");
-                  } else {
-                    bg_w = hex_part::part_set_bindings(wld, bg_next);
-                    if bg_w.bw_code != hex_part::BD_OK {
-                      srv.send_to(ev.cid, "S:bind refused — ({bg_w.bw_code}) {bg_w.bw_why}");
-                    } else {
-                      mark_dirty(dirty, bg_inst.pi_q, bg_inst.pi_r, STENCIL_R + 2);
-                      srv.send_to(ev.cid, "S:unbound '{bg_sock}' of instance {bg_i} "
-                                        + "— {len(bg_next)} bindings left");
-                      println("editor: unbound '{bg_sock}' of instance {bg_i} in "
-                            + "'{part_name}'");
-                    }
-                  }
-                } else {
-                  // ── THE BIND, AND THE SWAP ────────────────────────────────
-                  //
-                  // ⚠ `socket_for_binding` AND NOT `socket_named` HERE, which is
-                  // the other half of `A7.3f2`'s finding: this call HAS a
-                  // candidate, so the question really is *may this go in that* —
-                  // and `A4.2`'s `socket_fit` is what answers it. Its four
-                  // refusals reach an author for the first time.
-                  bg_cand = hex_part::Binding { bd_inst: bg_i, bd_socket: bg_sock,
-                                                bd_part: bg_part, bd_open: 0.0 };
-                  bg_at = hex_part::socket_for_binding(parts_root(), bg_frame, bg_cand);
-                  if bg_at.sa_code != hex_part::SA_OK {
-                    srv.send_to(ev.cid, "S:bind refused — ({bg_at.sa_code}) {bg_at.sa_why}");
-                    println("editor: bind refused — ({bg_at.sa_code}) {bg_at.sa_why}");
-                  } else {
-                    // ⚠ §P8 ON THE GESTURE, over the candidate LIST — a binding is
-                    // the second kind of edge, and one that closes a loop is a
-                    // cycle the renderer would otherwise meet as a depth overflow.
-                    bg_try = bg_next;
-                    bg_try += [bg_cand];
-                    bg_cyc = hex_part::part_cycle_of(parts_root(), part_name,
-                                                     bg_insts, bg_try);
-                    if bg_cyc.cc_code != hex_part::CY_OK {
-                      srv.send_to(ev.cid, "S:bind refused — ({bg_cyc.cc_code}) "
-                                        + "{bg_cyc.cc_why}");
-                      println("editor: bind refused — ({bg_cyc.cc_code}) {bg_cyc.cc_why}");
-                    } else {
-                      bg_w = hex_part::part_set_bindings(wld, bg_try);
-                      if bg_w.bw_code != hex_part::BD_OK {
-                        srv.send_to(ev.cid, "S:bind refused — ({bg_w.bw_code}) {bg_w.bw_why}");
-                      } else {
-                        mark_dirty(dirty, bg_inst.pi_q, bg_inst.pi_r, STENCIL_R + 2);
-                        bg_verb = "bound";
-                        if bg_had { bg_verb = "swapped"; }
-                        srv.send_to(ev.cid, "S:{bg_verb} '{bg_part}' into '{bg_sock}' of "
-                                          + "instance {bg_i} '{bg_frame}' "
-                                          + "({hex_part::socket_class(bg_at.sa_socket)})");
-                        println("editor: {bg_verb} '{bg_part}' into '{bg_sock}' of "
-                              + "instance {bg_i} in '{part_name}'");
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
+          on_bind(ev, srv, wld, dirty, in_part, part_name);
         } else if ev.msg_id == MSG_SOCKETS {
-          // ── THE JOINTS, READ BACK — plan 17 `A7.3f2` ────────────────────────
-          //
-          // ⚠ ONE RECORD PER LINE, AND NEVER A SEPARATOR THE PAYLOAD MAY CARRY. A
-          // part is addressed by its catalogue handle, which is a FILE PATH, and a
-          // file name may hold a comma — `inst.loft` puts the handle last in its
-          // own record for exactly that reason. So a list of handles joined by
-          // anything is a list that mis-splits on the day somebody names a part
-          // `oak,2/leaf`; a line each cannot.
-          //
-          // ⚠ AND IT IS PART MODE ONLY, because the question is about the part
-          // being edited. Out here there is no frame to ask about, and answering
-          // with the world's non-existent sockets would be a message inventing its
-          // own subject.
-          if !in_part {
-            srv.send_to(ev.cid, "S:sockets refused — not editing a part; open one with 44:");
-          } else if ev.payload == "" {
-            // ── FORM ONE: what this part offers, and what it goes into ────────
-            sk_read = hex_part::part_sockets(wld);
-            if sk_read.sr_code == MR_MALFORMED {
-              srv.send_to(ev.cid, "S:sockets refused — '{part_name}' has a damaged "
-                                + "SOCK section: {sk_read.sr_why}");
-            } else {
-              sk_items = sk_read.sr_items;
-              srv.send_to(ev.cid, "S:sockets of '{part_name}' = {len(sk_items)}");
-              for sk_one in sk_items {
-                // ⚠ THE FILE'S OWN SPELLING, from the library's own function. A
-                // second rendering of a socket here is the two-spellings trap
-                // `part_file` was moved to `catalogue.loft` to end.
-                srv.send_to(ev.cid, "S:{hex_part::sock_text(sk_one)}");
-              }
-              // ⚠ `FITS` IS ONE OR NONE, never a list — `A4.1`'s rule, and the
-              // absence is said rather than left to be inferred from silence.
-              fi_read = hex_part::part_fits(wld);
-              if fi_read.fr_code == MR_OK {
-                srv.send_to(ev.cid, "S:fits {hex_part::fits_class(fi_read.fr_fits)}");
-              } else {
-                srv.send_to(ev.cid, "S:fits nothing — '{part_name}' declares no FITS");
-              }
-            }
-          } else {
-            // ── FORMS TWO AND THREE — about an INSTANCE of this part ──────────
-            sq_comma = ev.payload.find(",");
-            sq_itxt = ev.payload;
-            sq_name = "";
-            if sq_comma != null {
-              sq_itxt = ev.payload[..sq_comma];
-              sq_name = ev.payload[sq_comma + 1..];
-            }
-            sq_i = sq_itxt.trim() as integer?;
-            sq_ir = hex_part::part_instances(wld);
-            sq_items = sq_ir.ir_items;
-            if sq_i == null {
-              srv.send_to(ev.cid, "S:sockets refused — '{sq_itxt}' is not an instance number");
-            } else if sq_i < 0 || sq_i >= len(sq_items) {
-              // ⚠ THE COUNT, NOT JUST A REFUSAL. `no instance 4` on a part with
-              // two of them is unactionable; the number of instances is the one
-              // fact that makes it actionable, and it is `A4.3`'s rule for a
-              // misspelled socket applied to an index.
-              srv.send_to(ev.cid, "S:sockets refused — '{part_name}' has "
-                                + "{len(sq_items)} instances, so there is no {sq_i}");
-            } else {
-              sq_inst = sq_items[sq_i] ?? hex_part::PartInst {};
-              if sq_name == "" {
-                // FORM TWO — list what that instance's part offers.
-                sq_ld = world_load(hex_part::part_file(parts_root(), sq_inst.pi_part));
-                if sq_ld.wl_code != WL_OK {
-                  srv.send_to(ev.cid, "S:sockets refused — instance {sq_i} names "
-                                    + "'{sq_inst.pi_part}', which does not load "
-                                    + "({sq_ld.wl_code})");
-                } else {
-                  sq_own = sq_ld.wl_world;
-                  sq_sk = hex_part::part_sockets(sq_own);
-                  if sq_sk.sr_code == MR_MALFORMED {
-                    srv.send_to(ev.cid, "S:sockets refused — '{sq_inst.pi_part}': "
-                                      + "{sq_sk.sr_why}");
-                  } else {
-                    sq_list = sq_sk.sr_items;
-                    srv.send_to(ev.cid, "S:sockets of instance {sq_i} "
-                                      + "'{sq_inst.pi_part}' = {len(sq_list)}");
-                    for sq_one in sq_list {
-                      srv.send_to(ev.cid, "S:{hex_part::sock_text(sq_one)}");
-                    }
-                  }
-                }
-              } else {
-              // ⚠ `socket_named` AND NOT `socket_for_binding`, AND THE DIFFERENCE
-              // COST AN HOUR. The binding check answers TWO questions in one pass —
-              // *does this part offer that socket* and *may this other part go in
-              // it* — so asking it with no candidate returns `'' is not in <root>`,
-              // which reads as *the framing part is missing* and is really *the
-              // candidate is nothing*. The library was right; the premise was not,
-              // which is `A7.3d`'s finding at a second site. The lookup half is its
-              // own function now, so there is still one place a socket is found by
-              // name and one spelling of the refusal that lists what is offered.
-              sq_handle = sq_inst.pi_part;
-              sq_at = hex_part::socket_named(parts_root(), sq_handle, sq_name);
-              if sq_at.sa_code == hex_part::SA_NOSOCKET {
-                // ⚠ THE REFUSAL LISTS WHAT IS ON OFFER — `A4.3`'s finding, and the
-                // library already composes that sentence, so it is passed through
-                // rather than rebuilt here.
-                srv.send_to(ev.cid, "S:sockets refused — {sq_at.sa_why}");
-              } else if sq_at.sa_code == hex_part::SA_MISSING
-                     || sq_at.sa_code == hex_part::SA_BROKEN {
-                srv.send_to(ev.cid, "S:sockets refused — ({sq_at.sa_code}) {sq_at.sa_why}");
-              } else {
-                // FORM THREE — what fits it. ⚠ `A4.2`'s `parts_for_socket` FINALLY
-                // GETS A CONSUMER: built and tested at `A4.2`, called by nothing
-                // until this line. Exact and complete rather than near and ranked —
-                // a size class is NOMINAL, so *the nearest leaf that fits* presumes
-                // an ordering the design does not have.
-                sq_fit = hex_part::parts_for_socket(parts_root(), sq_at.sa_socket);
-                srv.send_to(ev.cid, "S:socket '{sq_name}' of instance {sq_i} "
-                                  + "{hex_part::socket_class(sq_at.sa_socket)} = "
-                                  + "{len(sq_fit)} fit");
-                for sq_p in sq_fit { srv.send_to(ev.cid, "S:fit {sq_p}"); }
-              }
-              }
-            }
-          }
+          on_sockets(ev, srv, wld, in_part, part_name);
         } else if ev.msg_id == MSG_PART {
           // ── PART MODE — plan 17 `A7.3a` ──────────────────────────────────────
           //
@@ -4782,158 +5928,7 @@ fn main() {
             println("editor: load refused {lres.wl_code}: {lres.wl_detail}");
           }
         } else if ev.msg_id == MSG_PLACE {
-          pi = ev.payload.find(",");
-          if pi != null {
-            rest2 = ev.payload[pi + 1..];
-            pj = rest2.find(",");
-            if pj != null {
-              wk.wk_x = ev.payload[..pi] as float ?? wk.wk_x;
-              wk.wk_z = rest2[..pj] as float ?? wk.wk_z;
-              wk.wk_yaw = rest2[pj + 1..] as float ?? wk.wk_yaw;
-              // ⚠ The road goes where the character NOW IS, from px/pz. It used
-              // `last_hq`/`last_hr`, which only the WALK TICK updates — so every
-              // placement laid road at the same stale hex and a placed path made a
-              // blob instead of a line. Row 5's gate passed anyway, because it
-              // asked whether road cells existed and were flat, not whether they
-              // followed the path.
-              if watering {
-                // ── A WATERWAY TAKES THE LOWEST PATH — plan 20 `A10` ──────────
-                //
-                // > *"Water is different because when there are hills already it
-                // > takes the lowest path, but without them we still have to draw
-                // > them like a road."*
-                //
-                // ⚠ THE WALK IS ONLY A HINT, and that is the whole difference from
-                // the road above. `road_lay` stamps where the author is; this
-                // FOLLOWS THE GROUND and uses the facing only to break a tie — which
-                // on a plain is every step and on a hillside is none of them.
-                (whx_q, whx_r) = px_to_hex(wk.wk_x, wk.wk_z);
-                wsteps = 6;
-                wcl = 0;
-                wrs = 0;
-                wwhy = "";
-                wn = hex_editor::water_lay(wld, whx_q, whx_r,
-                       hex_editor::snap_dir(cos(wk.wk_yaw), sin(wk.wk_yaw)), wsteps, water_run,
-                       wcl, wrs, wwhy);
-                water_run = water_run + wn;
-                // ⚠ THE RUN MAY LEAVE THE DISC ENTIRELY, because its length is the
-                // ground's business and not the stroke's — so the dirty mark covers
-                // the steps it was allowed rather than a brush radius.
-                mark_dirty(dirty, whx_q, whx_r, wsteps + 2);
-                if wcl != 0 {
-                  srv.broadcast("S:water refused after {wn} cells — {wwhy}");
-                  println("editor: water refused after {wn} cells: {wwhy}");
-                }
-              }
-              if roading {
-                (rhx_q, rhx_r) = px_to_hex(wk.wk_x, wk.wk_z);
-                // ── A ROAD FOLLOWS THE LANDSCAPE — plan 20 ────────────────────────
-                //
-                // > *"A road will follow the landscape the way a road builder works,
-                // > so it flows upwards with the hills with its own rules about how
-                // > much."*
-                //
-                // ⚠ `road_h` WAS FROZEN ONCE, WHEN ROAD MODE WENT ON, and every
-                // stroke used it — so the strip was FLAT however far it ran.
-                // Measured, a road across a hill of 24 was a plateau cutting **160**
-                // and filling **0**, breaking no limit and therefore never settling
-                // and never balancing. `A7`'s settle and `A8`'s spoil were both
-                // correct, both tested, and unreachable through the only gesture
-                // that lays road.
-                //
-                // ⚠ AND RE-FREEZING FROM THE FEET CHANGES NOTHING, which is the trap
-                // worth naming: the author RIDES THE ROAD THEY ARE LAYING.
-                // `road_lay` stamps a disc of `ROAD_HALF` centred on them, so the
-                // ground they stand on next stroke is road laid on the last one and
-                // `ground_under` hands back the grade that was just written. It is
-                // `TERRAIN_EDITS`'s own sampling trap — *a probe that samples as it
-                // writes measures its own output* — living inside the gesture.
-                //
-                // So the grade is read from ONE CELL PAST THE STRIP, which is the
-                // nearest place the natural ground still survives.
-                //
-                // ⚠ AND *ITS OWN RULES ABOUT HOW MUCH* ARE NOT REPEATED HERE. A road
-                // may climb at `ground_kinds()`'s `tr_slope` and no more, and
-                // `slope_settle` inside `road_lay` is what holds it there — one rule,
-                // in the library, asked by every writer. Clamping here as well would
-                // be the second copy `A7` exists to remove.
-                // ── AND A STROKE LAYS A PLANE — plan 20, open question 5 ─────
-                //
-                // ⚠ ONE SAMPLE CANNOT SAY WHICH WAY THE GROUND IS GOING, and that is
-                // the whole of what was missing. `road_lay` used to be handed one
-                // grade and stamp its whole disc flat with it, so a cell kept the
-                // height of whichever stroke covered it LAST — a neighbour's, not its
-                // own. Measured alone (`probe/house/conserve.loft`) that displaced 75
-                // units of fill over a 43-cell run with nothing settled and nothing
-                // balanced, and it is the fall-line canyon's actual cause.
-                //
-                // So the ground is read TWICE along the walk, both times beyond the
-                // strip where it is still natural, and the pair gives a gradient.
-                rd_look = ((hex_editor::ROAD_HALF + 1) as float) * hex_grid::HEX_LEN;
-                rd_far = rd_look + hex_grid::HEX_LEN;
-                rd_h1 = py_of(wld, wk.wk_x + cos(wk.wk_yaw) * rd_look, wk.wk_z + sin(wk.wk_yaw) * rd_look);
-                rd_h2 = py_of(wld, wk.wk_x + cos(wk.wk_yaw) * rd_far, wk.wk_z + sin(wk.wk_yaw) * rd_far);
-                rd_slope = ((rd_h2 - rd_h1) as float) / hex_grid::HEX_LEN;
-                // ⚠ AND THE AUTHOR'S OWN GRADE IS EXTRAPOLATED BACK, NEVER SAMPLED.
-                // *Re-freezing from the FEET changes nothing* — the author RIDES the
-                // road they are laying, so `ground_under` hands back the grade just
-                // written, which is `TERRAIN_EDITS`'s sampling trap living inside the
-                // gesture. Two samples ahead and a straight line back to the author
-                // reach the natural ground under their feet without ever asking what
-                // is under their feet. On a ramp of constant gradient this is exact.
-                road_h = rd_h1 - (round(rd_slope * rd_look) as integer ?? 0);
-                rd_clamp = 0;
-                rd_res = 0;
-                hex_editor::road_lay(wld, rhx_q, rhx_r, road_h,
-                                     hex_editor::ROAD_HALF, wk.wk_y,
-                                     cos(wk.wk_yaw) * rd_slope, sin(wk.wk_yaw) * rd_slope,
-                                     rd_clamp, rd_res, road_grades);
-                // ⚠ A ROAD THAT COULD NOT BE CUT AS DEEP AS ITS GRADE ASKED SAYS SO.
-                // `road_lay` used to throw `surface_set`'s verdict away, so a grade
-                // landing within `ε` of a room beneath was simply not laid — and it
-                // was unreachable until the grade left the author's feet, which is
-                // why `gates/world/surface` is what found it. The road is laid one
-                // `ε` clear of the room now, and this is the *offer and residual*
-                // half of that: reason, offer, residual, never a blank no.
-                if rd_clamp != 0 && !road_lifted {
-                  road_lifted = true;
-                  srv.broadcast("S:road lifted over {rd_clamp} cells — something is "
-                                + "dug beneath (up to {rd_res} units)");
-                  println("editor: road lifted {rd_clamp} cells, residual {rd_res}");
-                }
-                // ⚠ THE RUN MAY HAVE MOVED BEYOND THE DISC. `road_lay` settles the
-                // whole connected run, so a stroke that broke the limit can lower
-                // cells far behind the author — marking only the disc leaves those
-                // chunks holding the mesh they had before the cut.
-                mark_dirty(dirty, rhx_q, rhx_r,
-                           hex_editor::ROAD_HALF + hex_editor::PEAK_R);
-                wk.wk_y = (road_h as float) * hex_proj::HEIGHT_SCALE;
-                // ⚠ AND WHETHER THE RUN COULD BE HELD TO ITS LIMIT AT ALL — `A4`'s
-                // refusal, on the gesture that can now reach it.
-                rd_owed = hex_editor::slope_owed(wld, rhx_q, rhx_r);
-                if rd_owed > 0 && !road_stalled {
-                  road_stalled = true;
-                  srv.broadcast("S:road did not settle — the run is still {rd_owed} "
-                                + "per hex over its limit");
-                  println("editor: road did not settle — owed {rd_owed}");
-                }
-              }
-              if wk.wk_levelling {
-                wk.wk_y = (wk.wk_level_h as float) * hex_proj::HEIGHT_SCALE;
-              } else {
-                wk.wk_y = hex_mesh::ground_under(wld, wk.wk_x, wk.wk_z, wk.wk_y);
-              }
-              // A teleport is authoritative, so it also clears the fall.
-              wk.wk_vy = 0.0;
-              moved = true;
-            }
-            // Acknowledge it. A gate that walks a path — laying a road ring, say — has
-          // nothing else to wait on, so it sleeps a fixed 150ms per step and the ring
-          // LEAKS the moment the box is busy. Measured: the field gate laid an open
-          // ring under load and then reported the fill refusing, which looks exactly
-          // like the feature being broken.
-          srv.send_to(ev.cid, "S:placed {wk.wk_x},{wk.wk_z}");
-        }
+          (moved, road_h, road_lifted, road_stalled, water_run) = on_place(ev, srv, wld, wk, dirty, road_grades, roading, watering, moved, road_h, road_lifted, road_stalled, water_run);
         } else if ev.msg_id == MSG_STOREY {
           // ⚠ **WHAT IS LEFT HERE IS THE SOCKET AND NOTHING ELSE** — plan 22 `K3`, and
           // the same shape `do_wall` and `MSG_STAIR` took at their own slices. The
@@ -4998,79 +5993,7 @@ fn main() {
             println("editor: {stack.ak_why}");
           }
         } else if ev.msg_id == MSG_SNAP {
-          // ⚠ THE PICTURE AND THE NUMBERS ARE ONE INSTANT. The payload arrived from
-          // the frame the author was looking at; everything read here is the state
-          // that produced it. Splitting them across two messages would report a
-          // pose from a later tick, which is the whole failure this replaces.
-          sn_n = sn_n + 1;
-          (sn_hx_q, sn_hx_r) = px_to_hex(wk.wk_x, wk.wk_z);
-          sn_ref = hex_editor::walk_h(sn_hx_q, sn_hx_r, wld, wk.wk_y / hex_proj::HEIGHT_SCALE ?? 0.0);
-          sn_sf = hex_voxel::world_surface(wld, sn_hx_q, sn_hx_r,
-                                           wk.wk_y / hex_proj::HEIGHT_SCALE ?? 0.0);
-          sn_txt = "snapshot {sn_n}\n"
-            + "character  x {wk.wk_x}  z {wk.wk_z}  y {wk.wk_y}  yaw {wk.wk_yaw}\n"
-            + "cell       {sn_hx_q},{sn_hx_r}\n"
-            + "surface    height {sn_sf.sf_units} units ({(sn_sf.sf_units as float) * hex_proj::HEIGHT_SCALE} wu)"
-            + "  layer {sn_sf.sf_layer}  occupied {sn_sf.sf_occ}  smooth {sn_sf.sf_smooth}\n"
-            + "reference  {sn_ref} units — what every 'which layer' question is asked with\n"
-            + "outdoors   {terrain_h(sn_hx_q, sn_hx_r, wld)} units (the GROUND label)\n"
-            + "camera     boom {cam_dist}  free {cam_free_last}  pitch {cam_pitch}"
-            + "  rested {cam_rested}  residual {cam_res_d},{cam_res_p}\n"
-            + "modes      levelling {wk.wk_levelling} (grade {wk.wk_level_h})  roading {roading}"
-            + " (grade {road_h})\n"
-            + "wall runs  {len(sess.es_runs.items)}\n";
-          for sn_run in sess.es_runs.items {
-            sn_txt += "  run mat {sn_run.wr_mat} heading {sn_run.wr_step}/24"
-                    + "  ({sn_run.wr_x0},{sn_run.wr_z0}) -> ({sn_run.wr_x1},{sn_run.wr_z1})\n";
-          }
-          sn_txt += "draft open {sess.es_draft.wd_open}"
-                  + " at ({sess.es_draft.wd_x},{sess.es_draft.wd_z})\n";
-          sn_txt += "\ncolumns around the character — heights / labels / owned edges\n";
-          for sn_dr in (0 - 2)..3 {
-            for sn_dq in (0 - 2)..3 {
-              sn_q = sn_hx_q + sn_dq;
-              sn_r = sn_hx_r + sn_dr;
-              if hex_grid::hex_distance(sn_q, sn_r, sn_hx_q, sn_hx_r) <= 2 {
-                sn_col = world_column(wld, sn_q, sn_r);
-                sn_hs = "";
-                for sn_e in sn_col.co_cells {
-                  if hex_voxel::hex_occupied(sn_e) {
-                    if sn_hs != "" { sn_hs += ","; }
-                    sn_hs += "{sn_e.h_height}:{sn_e.h_material}";
-                  }
-                }
-                sn_ids = "";
-                for sn_i in sn_col.co_ids {
-                  if sn_ids != "" { sn_ids += ","; }
-                  sn_ids += "{sn_i}";
-                }
-                sn_txt += "  {sn_q},{sn_r}  h/mat [{sn_hs}]  labels [{sn_ids}]"
-                        + "  edges [{walls_text(wld, sn_q, sn_r)}]\n";
-              }
-            }
-          }
-          sn_info = file("../shots/shot-{sn_n}.txt");
-          sn_info.write(sn_txt);
-          // ⚠ The PNG is left as BASE64 on purpose. Decoding it would need a
-          // decoder in the server for a debugging convenience; `base64 -d` is one
-          // shell command on the side that reads it, and keeping the server free
-          // of it means the snapshot cannot fail on a codec.
-          // ⚠ AN EMPTY PAYLOAD IS A STATE-ONLY SNAPSHOT, and that is a real caller
-          // rather than a degenerate one: `tools/script.mjs` drives the world over
-          // the wire and photographs the canvas through the browser it already has
-          // attached, so it wants the numbers from here and takes the picture
-          // itself. Writing a zero-byte `.b64` beside them would litter the
-          // directory with files that decode to nothing.
-          if ev.payload != "" {
-            sn_png = file("../shots/shot-{sn_n}.b64");
-            sn_png.write(ev.payload);
-          }
-          srv.send_to(ev.cid, "S:snapshot {sn_n} written ({len(ev.payload)} b64 chars)");
-          // A snapshot is a bug report, so the recording that produced it must be
-          // on disk BEFORE anyone reads either — not still in a buffer.
-          rec_flush(rec_path, rec_buf);
-          println("editor: snapshot {sn_n} — shots/shot-{sn_n}.txt + .b64"
-                + " (recording {rec_path}, {rec_n} events)");
+          sn_n = on_snap(ev, srv, wld, sess, wk, cam_dist, cam_free_last, cam_pitch, cam_res_d, cam_res_p, cam_rested, rec_buf, rec_n, rec_path, road_h, roading, sn_n);
         } else if ev.msg_id == MSG_CACHE {
           // ⚠ REPORTED AS A STATUS, WHICH IS WHAT MAKES IT GATEABLE. The client is
           // the only thing that can compare its cache against the digest, so the
@@ -5119,169 +6042,11 @@ fn main() {
           srv.send_to(ev.cid, "S:shoot {sh_path}");
           println("editor: asked every renderer for {sh_path}");
         } else if ev.msg_id == MSG_COLUMN {
-          // A read-back, because a structure is INVISIBLE: floors and roofs carry
-          // FLOOR_MAT, and the renderer draws ground, road, field and vegetation.
-          // Without this a gate can see that a placement was refused but not
-          // whether it changed anything first — which is the difference between
-          // "refused" and "half built, then refused".
-          pci = ev.payload.find(",");
-          pq = 0;
-          pr = 0;
-          if pci != null {
-            pq = ev.payload[..pci] as integer ?? 0;
-            pr = ev.payload[pci + 1..] as integer ?? 0;
-          }
-          pcol = world_column(wld, pq, pr);
-          // ⚠ THE VALUES GO TO THE LIBRARY, NOT A STRING. The joining used to happen
-          // here, four times over for four read-backs; `say_joined` is one copy of
-          // *"if it is not the first, put a comma"* instead of four.
-          phv: vector<integer> = [];
-          for pe in pcol.co_cells {
-            if hex_voxel::hex_occupied(pe) { phv += [pe.h_height as integer ?? 0]; }
-          }
-          srv.send_to(ev.cid, "S:{say_column(pq, pr, phv)}");
+          on_column(ev, srv, wld);
         } else if ev.msg_id == MSG_EXPORT {
-          // The other half of kit-bashing: editor geometry OUT, so an author can
-          // take a shape into Blender, work on it, and bring it back through 21.
-          //
-          // ── ⚠ IN PART MODE IT EXPORTS THE PART'S OWN BLOCKOUT — `A8.6`, §P9.4 ──
-          //
-          // The mode decides what the gesture means, which is `8:`'s rule (`A7.3c`)
-          // and not a new one: in a world this hands out a box, and in a part it
-          // hands out **the cells the author just built**, meshed. That is the round
-          // trip §P9.4 is for — block out in cells, give the geometry to an artist,
-          // drop the skin back in — and it is why `A8.3`–`A8.5`'s blockouts are worth
-          // building at all.
-          //
-          // ⚠ IT IS `part_body_meshes`, THE SAME CALL THE DISPLAY AND THE THUMBNAIL
-          // MAKE. A second mesher here would be a second answer able to disagree with
-          // the picture the author is looking at — exactly what `A8.2` shared this
-          // function to avoid. What an artist receives is what the editor draws.
-          //
-          // ⚠ AND THE SURFACES ARE WELDED INTO ONE MESH, because a `.glb` is handed
-          // over as a thing rather than as nine. The index offset is the whole of the
-          // welding and is the one place it can go wrong: triangles carry indices into
-          // their own surface's vertex list, so appending without shifting them builds
-          // a mesh whose faces point at another surface's corners — geometry that
-          // loads, counts right, and is scrambled.
-          xbm = mesh("export");
-          // ── ⚠ IN FINAL WORLD UNITS, NOT THE PART'S OWN — `A8.7`, §P9.5 ────────
-          //
-          // A leaf authored on a fine lattice is SHRUNK at the placement (`A8.2b`),
-          // so exporting its own frame hands an artist geometry several times too
-          // big and a ratio to apply by hand — *"two units for one quantity is how a
-          // conversion goes missing"* (`A5.1`). The same ratio a placement derives is
-          // applied here, before the file is written, and the acknowledgement states
-          // the extent and the pivot in those units so the artist never computes one.
-          xscale = 1.0;
-          if in_part && W_UNIT != 0.0 { xscale = wld.w_unit / W_UNIT ?? 1.0; }
-          if in_part {
-            for xps in hex_mesh::part_body_meshes(wld) {
-              xbase = len(xbm.vertices);
-              for xv in xps.ps_mesh.vertices {
-                add_vertex(xbm, vertex(
-                  math::vec3(xv.pos.x * xscale, xv.pos.y * xscale, xv.pos.z * xscale),
-                  math::vec3(xv.normal.x, xv.normal.y, xv.normal.z),
-                  math::vec2(xv.uv.x, xv.uv.y)));
-              }
-              for xt in xps.ps_mesh.triangles {
-                add_triangle(xbm, xbase + xt.a, xbase + xt.b, xbase + xt.c);
-              }
-            }
-          } else {
-            hex_proj::emit_box(xbm, vec3(0.0 - 0.6, 0.0, 0.0 - 0.5), vec3(0.6, 0.45, 0.5));
-          }
-          // ⚠ AN EMPTY EXPORT IS REFUSED RATHER THAN WRITTEN. A part whose body is a
-          // `.glb` has no cells to block out, and `save_glb` on an empty mesh leaves a
-          // file an author would take to be their work — the silent-absence shape this
-          // tree keeps paying for.
-          if len(xbm.vertices) == 0 {
-            srv.send_to(ev.cid, "S:export refused — '{part_name}' has no cells to "
-                              + "mesh; a blockout is what its own cells draw");
-            println("editor: export refused — '{part_name}' has no cells");
-            continue;
-          }
-          save_glb(xbm, ev.payload);
-          // ⚠ THE PIVOT TRAVELS AS A NUMBER, and saying which number is the honest
-          // part. `save_glb` writes a bare mesh — there is no node to hang a marker
-          // on — so what an artist gets is the part's ORIGIN at the file's origin and
-          // the hinge point stated here, both in the units the geometry is in. A
-          // marker inside the `.glb` wants writer support that does not exist, and
-          // an unstated pivot is the trip §P9.5 says it must survive.
-          xhg = hex_part::part_hinge(wld);
-          xpx = 0.0; xpy = 0.0; xpz = 0.0;
-          if in_part && xhg.hr_code == hex_part::MR_OK {
-            xpx = xhg.hr_hinge.hg_ox * xscale;
-            xpy = xhg.hr_hinge.hg_oy * xscale;
-            xpz = xhg.hr_hinge.hg_oz * xscale;
-          }
-          xbb = mesh_aabb(xbm);
-          srv.send_to(ev.cid,
-            "S:exported {len(xbm.vertices)} vertices to {ev.payload} — extent "
-          + "{xbb.aabb_max.x - xbb.aabb_min.x},{xbb.aabb_max.y - xbb.aabb_min.y},"
-          + "{xbb.aabb_max.z - xbb.aabb_min.z} pivot {xpx},{xpy},{xpz} "
-          + "(final world units)");
-          println("editor: exported {len(xbm.vertices)} vertices to {ev.payload} at "
-                + "scale {xscale}");
+          on_export(ev, srv, wld, in_part, part_name);
         } else if ev.msg_id == MSG_IMPORT {
-          // ⚠ THE GUARD GOES WHERE THE MESSAGE ARRIVES, not in a branch of its own
-          // further down the chain. Written as a second `else if ev.msg_id ==
-          // MSG_IMPORT && in_part` it was UNREACHABLE — the first arm of an
-          // else-if chain wins — and the fence read as present while `21:` went
-          // on importing into a part. It is this file's own rule (*a guard belongs
-          // where the thing arrives*) and the gate is what caught it.
-          //
-          // Same rule as the trigger: `n_imported` and the imported meshes are the
-          // WORLD's, and a part's own second body is its `MESH` section (§P5) —
-          // written by `part_set_mesh` at build time, not by kit-bashing into a
-          // live store.
-          if in_part {
-            srv.send_to(ev.cid, "S:import refused — editing part '{part_name}'; a part's "
-                              + "mesh is its MESH section, not an imported prop");
-            println("editor: import refused — in part mode ('{part_name}')");
-          } else if n_imported >= IMPORT_MAX {
-            srv.send_to(ev.cid,
-              "S:import refused — {IMPORT_MAX} imported props is the limit "
-              + "(offer {IMPORT_MAX}, residual {n_imported + 1 - IMPORT_MAX})");
-          } else {
-            gr = load_glb(ev.payload);
-            if gr.gr_code != GR_OK {
-              // The reader's refusal is already named; pass it through rather
-              // than flattening it to "could not import".
-              srv.send_to(ev.cid,
-                "S:import refused ({gr.gr_code}) {gr.gr_detail}");
-              println("editor: import refused ({gr.gr_code}) {gr.gr_detail}");
-            } else {
-              (ihx_q, ihx_r) = px_to_hex(wk.wk_x, wk.wk_z);
-              icol = world_column(wld, ihx_q, ihx_r);
-              itop = 0;
-              for ie in icol.co_cells {
-                if hex_voxel::hex_occupied(ie) { itop = ie.h_height as integer ?? 0; }
-              }
-              // It is DRESSING, like any other prop — imported geometry is set
-              // dressing, not landscape, so it goes where `D1` puts it.
-              icur = world_dressing(wld, ihx_q, ihx_r);
-              icells: vector<hex_voxel::Hex> = [];
-              for ik in icur.co_cells {
-                if hex_voxel::hex_occupied(ik) { icells += [ik]; }
-              }
-              icells += [hex_voxel::Hex { h_height: (itop as u16? ?? 0),
-                                          h_material: (hex_editor::PROP_MAT as u8? ?? 0),
-                                          h_item: (hex_editor::PROP_ITEM_MAX as u8? ?? 0) }];
-              world_set_dressing(wld, hex_voxel::Column { co_q: ihx_q,
-                                                          co_r: ihx_r,
-                                                          co_cells: icells });
-              imid = IMPORT_BASE + n_imported;
-              n_imported = n_imported + 1;
-              iw = hex_to_world(ihx_q, ihx_r, itop);
-              srv.broadcast("M:{imid};0;{hex_mesh::mesh_wire(gr.gr_mesh, 0.55, 0.45, 0.30)}");
-              srv.broadcast("T:{imid};{hex_mesh::mat_wire(mat4_translate(iw.x, iw.y, iw.z))}");
-              srv.send_to(ev.cid,
-                "S:imported {len(gr.gr_mesh.vertices)} vertices as mesh {imid} "
-                + "at {ihx_q},{ihx_r}");
-              println("editor: imported {len(gr.gr_mesh.vertices)} vertices as {imid}");
-            }
-          }
+          n_imported = on_import(ev, srv, wld, wk, in_part, part_name, n_imported);
         } else if ev.msg_id == MSG_PROP {
           // ⚠ THE GESTURE IS `hex_editor::prop_at` NOW — plan 17's headless thread.
           // What was here was a doorstep, a read, an append and a write, none of
@@ -5531,44 +6296,7 @@ fn main() {
                                      hex_editor::open_kind_here(sess, wld, wk.wk_x, wk.wk_z)));
           }
         } else if ev.msg_id == MSG_PLANE {
-          // ── `G7` — WHAT UNTOUCHED GROUND IS ────────────────────────────────
-          //
-          // ⚠ THE REFUSAL IS `hex_voxel::world_set_ground`'s, INCLUDING `R1`. A
-          // ground below the reserve is refused where it is STATED — the design's
-          // failure path 5 — rather than surfacing in an unrelated chunk later when
-          // some layer inherits it. What stays here is the sentence.
-          gh = 0; gm = 0;
-          gpi = ev.payload.find(",");
-          if ev.payload != "" && gpi == null {
-            srv.send_to(ev.cid, "S:ground refused — say <height>,<material> or nothing to clear");
-            println("editor: ground refused — no material");
-          } else {
-            gcell = hex_voxel::Hex {};
-            if ev.payload != "" {
-              gh = ev.payload[..gpi] as integer ?? 0;
-              gm = ev.payload[gpi + 1..].trim() as integer ?? 0;
-              gcell = hex_voxel::Hex { h_height: gh as u16? ?? 0, h_material: gm as u8? ?? 0 };
-            }
-            gset = hex_voxel::world_set_ground(wld, gcell);
-            if gset.cw_code != hex_voxel::CW_OK {
-              srv.send_to(ev.cid, "S:ground refused — {gset.cw_detail}");
-              println("editor: ground refused — {gset.cw_detail}");
-            } else {
-              // ⚠ EVERY CHUNK IN VIEW IS DIRTY, and that is not laziness. The plane
-              // this changes is what every chunk that holds nothing was drawing, so
-              // the set of chunks affected is *all of them* — there is no smaller
-              // honest answer, and a mark around a position would leave the far ones
-              // showing the previous ground.
-              for gdz in loaded { mark_dirty_id(dirty, gdz); }
-              if hex_voxel::world_has_ground_default(wld) {
-                srv.send_to(ev.cid, "S:ground {gh} material {gm}");
-                println("editor: ground {gh} material {gm}, {len(dirty.items)} chunks to redraw");
-              } else {
-                srv.send_to(ev.cid, "S:ground cleared");
-                println("editor: ground cleared, {len(dirty.items)} chunks to redraw");
-              }
-            }
-          }
+          on_plane(ev, srv, wld, dirty, loaded);
         } else if ev.msg_id == MSG_SELECT {
           // ── WHAT THE NEXT OPENING WILL BE — plan 22 `S2b` ───────────────────
           //
@@ -5674,64 +6402,7 @@ fn main() {
             println("editor: wall {wsel.ak_n} selected");
           }
         } else if ev.msg_id == MSG_EYE {
-          // ── STAND THE EYE THERE AND LOOK BACK — plan 22, `48:` ──────────────
-          //
-          // ⚠ NOT A SIXTH MODE, and the difference is what it is derived FROM. The
-          // five answer *how do I follow this character*; this answers *where do I
-          // stand to see them*. Folding it into `40:` would make the mode table
-          // stop being a table of following rules.
-          if ev.payload == "" {
-            eye_on = false;
-            srv.send_to(ev.cid, "S:eye released — mode {cam_mode}");
-            println("editor: eye released — mode {cam_mode}");
-            cam_pub = true;
-          } else {
-            eyi = ev.payload.find(",");
-            if eyi == null {
-              srv.send_to(ev.cid, "S:eye refused — say <x>,<z> or <x>,<z>,<height>");
-              println("editor: eye refused — no z");
-            } else {
-              eyx = ev.payload[..eyi] as float ?? 0.0;
-              eyrest = ev.payload[eyi + 1..];
-              eyj = eyrest.find(",");
-              eyz = eyrest as float ?? 0.0;
-              // ⚠ THE DEFAULT IS A PERSON'S OWN EYE HEIGHT, so a bare `48:x,z` is
-              // somebody standing there looking at you rather than a drone. A
-              // raised three-quarter view is a decision and gets said out loud.
-              eyh = eye_wu();
-              if eyj != null {
-                eyz = eyrest[..eyj] as float ?? 0.0;
-                eyh = eyrest[eyj + 1..] as float ?? eye_wu();
-              }
-              // ⚠ THE DISTANCE IS ORDINAL AND IT HAS A REAL CEILING, so it is
-              // refused with the offer and the residual rather than clamped
-              // (`K-FIT`). The ceiling is not taste: chunks are streamed within
-              // `DRAW_HEXES` of the CHARACTER and the fog is centred there too, so
-              // an eye beyond that photographs the inside of the fog and reports a
-              // successful picture of nothing.
-              eydx = eyx - wk.wk_x;
-              eydz = eyz - wk.wk_z;
-              eyd = sqrt(eydx * eydx + eydz * eydz) ?? 0.0;
-              eymax = (DRAW_HEXES as float) * hex_grid::HEX_LEN;
-              if eyd > eymax {
-                srv.send_to(ev.cid, "S:eye refused — {eyd} from the character is "
-                                  + "past what is streamed; offer {eymax}, "
-                                  + "residual {eyd - eymax}");
-                println("editor: eye refused — {eyd} > {eymax}");
-              } else {
-                // The ground under the eye, so a height is a height above where a
-                // person would be standing rather than above the sea.
-                eye_x = eyx;
-                eye_z = eyz;
-                eye_y = hex_mesh::ground_under(wld, eyx, eyz, 0.0) + eyh;
-                eye_on = true;
-                srv.send_to(ev.cid, "S:eye at {eye_x},{eye_y},{eye_z} looking at "
-                                  + "the character {eyd} away");
-                println("editor: eye at ({eye_x},{eye_y},{eye_z}) — {eyd} from the character");
-                cam_pub = true;
-              }
-            }
-          }
+          (cam_pub, eye_on, eye_x, eye_y, eye_z) = on_eye(ev, srv, wld, wk, cam_mode, cam_pub, eye_on, eye_x, eye_y, eye_z);
         } else if ev.msg_id == MSG_LABELS {
           lbi = ev.payload.find(",");
           lbq = 0;
@@ -6068,170 +6739,9 @@ fn main() {
           do_aim(srv, ev.cid, ev.payload, wk.wk_x, wk.wk_z, wk.wk_yaw,
                  wld, dirty, sess);
         } else if ev.msg_id == MSG_STENCIL {
-          // payload: `<roof_up>` — the roof height above the floor, in height
-          // units — or `<roof_up>,<part>`, which places a SAVED part instead of
-          // running the procedure (plan 17 `A2.2`).
-          //
-          // ⚠ ADDITIVE, and the old payload is untouched. `14:12` still runs the
-          // stencil, so `tools/gates/world/stencil.mjs` does not change — which is
-          // itself the claim that the procedural path was not disturbed.
-          //
-          // ⚠ `roof_up` IS STILL PARSED AND FENCED for the part form, and it is
-          // ignored by it: a part's roof is whatever was authored into it. Refusing
-          // an inadmissible roof on a message that will not use one is the honest
-          // order — the author asked for something the editor cannot do, and being
-          // told so is better than the number silently doing nothing.
-          spc = ev.payload.find(",");
-          stamp_part = "";                 // ⚠ NOT `part_name` — that is the part being EDITED
-          roof_txt = ev.payload;
-          if spc != null {
-            roof_txt = ev.payload[..spc];
-            stamp_part = ev.payload[spc + 1..].trim();
-          }
-          roof_up = roof_txt as integer ?? STOREY_H;
-          // ⚠ THIS USED TO READ `if roof_up <= 0 { roof_up = STOREY_H; }` — a
-          // silent correction, and leak site 1 exactly: the author asked for one
-          // thing and got another with nothing said. A roof shorter than ε would
-          // fold against its own floor, so it is inadmissible, and the author is
-          // owed the reason, the offer and the residual.
-          rfit = fit_ordinal(roof_up, W_EPS, WINDOW_MAX_ROOF, "roof");
-          if !rfit.ft_ok {
-            srv.send_to(ev.cid, "S:stencil refused — {fit_why(rfit)}");
-            println("editor: stencil refused — {fit_why(rfit)}");
-          } else {
-          (shx2_q, shx2_r) = px_to_hex(wk.wk_x, wk.wk_z);
-          anch = (wk.wk_y / hex_proj::HEIGHT_SCALE + 0.5) as integer ?? 0;
-          if stamp_part != "" && in_part {
-            // ── THE GESTURE THAT MAKES A REFERENCE — plan 17 `A7.3f` ────────
-            //
-            // ⚠ §P4: A PART INSIDE A PART IS A REFERENCE, AND ITS CELLS ARE
-            // DERIVED. `A7.3b` fenced this off because `place_part` stamps CELLS,
-            // and baking the leaf's geometry into the frame is the one damage in
-            // this mode an author cannot undo — editing the leaf would then change
-            // nothing, which is the whole property parts exist for. The fence said
-            // *the gesture that makes one does not exist yet*; this is it, and the
-            // fence is gone rather than routed around.
-            //
-            // ⚠ THE SAME MESSAGE, AND THE MODE DECIDES WHAT IT MEANS — which is
-            // `A7.3c`'s rule for `8:` SAVE, not a new one. *Put that part here* is
-            // one gesture; in a WORLD it stamps cells and in a PART it writes an
-            // `INST`. Two message ids for one intent would make the author's hand
-            // learn the store's internals.
-            //
-            // ⚠ §P8 IS CHECKED ON THE GESTURE, not only on the save. An instance
-            // is exactly how a cycle is authored — `house/cottage` given an
-            // instance of `house/cottage` — and `part_cycle_of` is the function
-            // `A7.3d` built for precisely this question: it asks about the
-            // candidate content under the name it will be saved as, which is what
-            // a save on disk cannot answer. Refusing here means the author is told
-            // while their hand is still on the gesture, rather than at a save that
-            // could be an hour later.
-            ist = hex_part::part_instances(wld);
-            if ist.ir_code == MR_MALFORMED {
-              srv.send_to(ev.cid, "S:instance refused — '{part_name}' has a damaged "
-                                + "INST section: {ist.ir_why}");
-              println("editor: instance refused — INST: {ist.ir_why}");
-            } else {
-              ist_new = ist.ir_items;
-              // ⚠ FACING 0, AND THAT IS A MEASUREMENT RATHER THAN A DEFAULT. Only
-              // the six multiples of 60° turn a body on the lattice (`A4.4`), the
-              // walker's yaw is continuous, and `part_expand` REFUSES the other
-              // eighteen — so deriving a facing from where the author happens to be
-              // looking would refuse most placements for a reason about the lattice
-              // that the gesture never mentioned. A turn is its own gesture, and it
-              // does not exist yet.
-              ist_new += [hex_part::PartInst { pi_q: shx2_q, pi_r: shx2_r,
-                                               pi_h: anch, pi_facing: 0,
-                                               pi_part: stamp_part }];
-              ist_bind = hex_part::part_bindings(wld);
-              ist_cyc = hex_part::part_cycle_of(parts_root(), part_name, ist_new,
-                                                ist_bind.br_items);
-              if ist_cyc.cc_code != hex_part::CY_OK {
-                srv.send_to(ev.cid, "S:instance refused — ({ist_cyc.cc_code}) "
-                                  + "{ist_cyc.cc_why}");
-                println("editor: instance refused — ({ist_cyc.cc_code}) {ist_cyc.cc_why}");
-              } else {
-                ist_code = hex_part::part_set_instances(wld, ist_new);
-                if ist_code != hex_part::PI_OK {
-                  srv.send_to(ev.cid, "S:instance refused — '{stamp_part}' (code {ist_code})");
-                  println("editor: instance refused — '{stamp_part}' (code {ist_code})");
-                } else {
-                  // The halo is the leaf's extent plus a margin, the same rule
-                  // `place_part` uses — and it is measured from the display world
-                  // on the next rebuild, so a generous radius here is what makes
-                  // the derived cells appear.
-                  mark_dirty(dirty, shx2_q, shx2_r, STENCIL_R + 2);
-                  srv.send_to(ev.cid, "S:instance {len(ist_new) - 1} of '{stamp_part}' "
-                                    + "at ({shx2_q},{shx2_r},{anch}) — a reference, "
-                                    + "not a stamp");
-                  println("editor: instance {len(ist_new) - 1} '{stamp_part}' in part "
-                        + "'{part_name}' at ({shx2_q},{shx2_r},{anch})");
-                }
-              }
-            }
-          } else if stamp_part != "" {
-            place_part(srv, ev.cid, wld, dirty, stamp_part, shx2_q, shx2_r, anch);
-          } else {
-          // ⚠ `A2.3` — THE PROCEDURE NO LONGER PLACES. It BUILDS a part in a
-          // scratch world, and `part_place` stamps it, so every house that lands
-          // in this world — generated or loaded from `data/parts/` — arrives
-          // through the same code. `stencil_place` still says what a house IS;
-          // it no longer says where one goes.
-          //
-          // ⚠ THE REFUSAL NUMBER IS UNCHANGED, and that is not compatibility
-          // theatre. `-10 - cw_code` encodes WHICH rule refused — a fold reads
-          // `-11`, the reserve `-14` — and the stamp carries the store's own
-          // `CW_*` out as `ps_fit` so the same fact reaches the wire. Reporting
-          // `PS_FIT` instead would have made every band refusal the same
-          // refusal, which is a message getting quieter for no reason.
-          swhy2 = "";
-          spart = stencil_part(wld, STENCIL_R, roof_up, swhy2);
-          if swhy2 != "" {
-            srv.send_to(ev.cid, "S:stencil refused — {swhy2}");
-            println("editor: stencil refused — {swhy2}");
-          } else {
-          stst = part_place(wld, spart, shx2_q, shx2_r, anch);
-          if stst.ps_code != PS_OK {
-            srv.send_to(ev.cid, "S:stencil refused ({0 - 10 - stst.ps_fit}) {stst.ps_why}");
-            println("editor: stencil refused ({0 - 10 - stst.ps_fit}) — {stst.ps_why}");
-          } else {
-            mark_dirty(dirty, shx2_q, shx2_r, STENCIL_R + 2);
-            srv.send_to(ev.cid,
-              "S:{say_stencil(stst.ps_cells, stst.ps_below, stst.ps_above)}");
-            println("editor: stencil placed {stst.ps_cells} cells, kept {stst.ps_below} "
-                  + "below, {stst.ps_above} above");
-          }
-          }
-          }
-          }
+          on_stencil(ev, srv, wld, wk, dirty, in_part, part_name);
         } else if ev.msg_id == MSG_SCATTER {
-          // payload "<species>,<density>"; species 0 clears the disc
-          sc_i = ev.payload.find(",");
-          sc_sp = 0;
-          sc_dn = 30;
-          if sc_i != null {
-            sc_sp = ev.payload[..sc_i] as integer ?? 0;
-            sc_dn = ev.payload[sc_i + 1..] as integer ?? 30;
-          } else {
-            sc_sp = ev.payload as integer ?? 0;
-          }
-          dfit = fit_ordinal(sc_dn, 0, 100, "density");
-          if !dfit.ft_ok {
-            srv.send_to(ev.cid, "S:scatter refused — {fit_why(dfit)}");
-            println("editor: scatter refused — {fit_why(dfit)}");
-            continue;
-          }
-          sfit = fit_nominal(sc_sp, hex_mesh::SPECIES_BUSH, "species");
-          if !sfit.ft_ok {
-            srv.send_to(ev.cid, "S:scatter refused — {fit_why(sfit)}");
-            println("editor: scatter refused — {fit_why(sfit)}");
-            continue;
-          }
-          (vhx_q, vhx_r) = px_to_hex(wk.wk_x, wk.wk_z);
-          nv = scatter(wld, vhx_q, vhx_r, SCATTER_R, sc_sp, sc_dn);
-          mark_dirty(dirty, vhx_q, vhx_r, SCATTER_R + 1);
-          srv.send_to(ev.cid, "S:{say_scattered(nv, sc_sp, sc_dn)}");
-          println("editor: scattered {nv} of species {sc_sp} at density {sc_dn}");
+          on_scatter(ev, srv, wld, wk, dirty);
         } else if ev.msg_id == MSG_FIELD {
           (fhx_q, fhx_r) = px_to_hex(wk.wk_x, wk.wk_z);
           nfilled = field_fill(wld, fhx_q, fhx_r);
@@ -6271,6 +6781,7 @@ fn main() {
           }
         } else if ev.msg_id == MSG_ROAD {
           roading = (ev.payload as integer ?? 0) != 0;
+          rvf = 0.0;                     // the feet's height, read below only when a road is on
           if roading {
             // The grade is frozen at the height the character stands on, exactly
             // as levelling freezes its floor: a road laid while walking uphill
@@ -6946,245 +7457,13 @@ fn main() {
     // trace line is what found it**, and only because it prints a count that could
     // be zero; the picture alone said *nothing changed* and would have been read
     // as the expansion having no effect.
-    if in_part && (wld.w_tau != disp_tau || hex_voxel::world_sections_key(wld) != disp_key) {
-      disp_t0 = ticks();
-      // ⚠ THE OPEN PART IS EXPANDED AS A PART, NOT AS A LIST OF INSTANCES. The
-      // first version walked `part_instances(wld)` and expanded each one — which
-      // derives every cell correctly and loses every BOUND leaf, because a binding
-      // belongs to the frame and not to the instance it hangs on. Measured in the
-      // editor: a doorway opened, its threshold appeared, and its door was drawn
-      // nowhere with no refusal anywhere to say why. `part_expand_of` is the
-      // in-memory entry, and it is the same shape `part_cycle_of` needed for the
-      // same reason — the library's entry takes a NAME and a gesture holds a WORLD.
-      part_disp = wld;
-      disp_meshes: vector<hex_part::MeshAt> = [];
-      disp_n = 0;
-      disp_ex = hex_part::part_expand_of(part_disp, parts_root(), wld, 0);
-      if disp_ex.ex_code == hex_part::EX_OK {
-        disp_n = disp_ex.ex_cols;
-        for disp_mm in disp_ex.ex_meshes { disp_meshes += [disp_mm]; }
-      } else {
-        srv.broadcast("S:'{part_name}' is not fully drawn — "
-                    + "({disp_ex.ex_code}) {disp_ex.ex_why}");
-      }
-      disp_tau = wld.w_tau;
-      disp_key = hex_voxel::world_sections_key(wld);
-      // ── AND THE OTHER BODY GOES OUT — plan 17 `A5.2` ────────────────────
-      //
-      // ⚠ THE DISPLAY WORLD CANNOT HOLD A MESH, so the meshes ride beside it.
-      // Collected here rather than in the flush because they are derived from the
-      // same expansion, once per edit, and a second walk would be a second answer
-      // that can disagree with the first.
-      //
-      // ⚠ EVERY SLOT IS RE-SENT, INCLUDING THE EMPTY ONES. A leaf that was
-      // unbound leaves its mesh on the client for ever otherwise — the same
-      // stale-geometry trap `A7.3a` met when a part opened over a world, and the
-      // reason `44:` marks every loaded chunk dirty.
-      // ⚠ A CELL LIMB HAS NO SKIN, AND IT IS COUNTED RATHER THAN SKIPPED — plan 17
-      // `A8.1`. `expand` now hands back a placement for a BOUND part whatever its
-      // body is, so `ma_mesh` is empty whenever the limb is made of cells and
-      // `ma_part` is the handle to mesh instead. Meshing it is `A8.2`; until then
-      // the honest thing is to say how many the picture is missing, because a
-      // silent skip reads as *there was nothing there* — which is the same trap the
-      // cap below already avoids, and this tree's own rule about a count of zero.
-      disp_drawn = 0;
-      disp_unskinned = 0;
-      disp_want = 0;
-      for disp_m in disp_meshes {
-        if disp_m.ma_mesh == "" {
-          // ── ⚠ A CELL LIMB IS MESHED FROM ITS OWN CELLS — plan 17 `A8.2` ────
-          //
-          // `A8.1` left this counted and undrawn. The part named by `ma_part` is
-          // loaded and meshed by `part_body_meshes` — the same call the catalogue
-          // thumbnail makes, so a door and its own picture cannot disagree — and
-          // each surface is posed by `posed_mesh`, which is body-agnostic: it
-          // swings about the hinge, turns by the facing and translates to the
-          // composed origin, and never asked where the triangles came from.
-          //
-          // ⚠ ITS SURFACES KEEP THEIR OWN COLOURS rather than taking the prop's.
-          // A cell-built door IS the material it was authored in, and every
-          // picture gate classifies on chromaticity — drawing it as `frame` would
-          // put a door and a statue in one bucket for no reason but the body it
-          // happens to have.
-          //
-          // ⚠ AND A CELL LIMB TAKES ONE SLOT PER SURFACE, not one per limb. A
-          // one-hex leaf is one or two; the cap below counts what was actually
-          // sent, so the message stays true whichever body reached it.
-          if disp_m.ma_part == "" {
-            disp_unskinned = disp_unskinned + 1;
-          } else {
-            disp_lw = world_load(part_path(disp_m.ma_part));
-            if disp_lw.wl_code != WL_OK {
-              println("editor: part display — limb '{disp_m.ma_part}' will not load "
-                    + "({disp_lw.wl_code}) {disp_lw.wl_detail}");
-              disp_unskinned = disp_unskinned + 1;
-            } else {
-              disp_body = hex_mesh::part_body_meshes(disp_lw.wl_world);
-              if len(disp_body) == 0 {
-                // ⚠ SAID, NOT SWALLOWED. A limb with neither a mesh nor a cell is
-                // what `A3.1`'s *empty part* refusal already forbids on save, so
-                // reaching here means the library changed under a live editor.
-                println("editor: part display — limb '{disp_m.ma_part}' has no body to draw");
-                disp_unskinned = disp_unskinned + 1;
-              }
-              disp_want = disp_want + len(disp_body);
-              for disp_pb in disp_body {
-                if disp_drawn < PART_MESH_MAX {
-                  disp_bs = hex_mesh::surface_at(disp_pb.ps_surface);
-                  srv.broadcast("M:{PART_MESH_BASE + disp_drawn};0;"
-                    + "{hex_mesh::mesh_wire(posed_mesh(disp_pb.ps_mesh, disp_m), disp_bs.sf_r, disp_bs.sf_g, disp_bs.sf_b)}");
-                  disp_drawn = disp_drawn + 1;
-                }
-              }
-            }
-          }
-        } else {
-          disp_want = disp_want + 1;
-          if disp_drawn < PART_MESH_MAX {
-          disp_gl = load_glb(hex_part::mesh_file(parts_root(), disp_m.ma_mesh));
-          if disp_gl.gr_code != GR_OK {
-            println("editor: part display — '{disp_m.ma_mesh}' will not load "
-                  + "({disp_gl.gr_code}) {disp_gl.gr_detail}");
-          } else {
-            disp_ps = hex_mesh::surface_at(hex_mesh::prop_surface());
-            srv.broadcast("M:{PART_MESH_BASE + disp_drawn};0;"
-              + "{hex_mesh::mesh_wire(posed_mesh(disp_gl.gr_mesh, disp_m), disp_ps.sf_r, disp_ps.sf_g, disp_ps.sf_b)}");
-            disp_drawn = disp_drawn + 1;
-          }
-          }
-        }
-      }
-      // ⚠ THE CAP IS COUNTED IN SLOTS NOW, NOT IN PLACEMENTS — `A8.2`. A `.glb`
-      // limb takes one slot and a cell limb takes one PER SURFACE, so *how many
-      // placements are there* stopped being the same question as *what did not
-      // fit*. `disp_want` is what the loop would have sent with an unbounded block,
-      // and the difference is what an author is actually missing.
-      //
-      // ⚠ SAID, NOT SWALLOWED — a silent cap reads as *that is all there is*.
-      // ⚠ COUNTED AS THE LOOP GOES, NOT BY WALKING IT AGAIN. A second pass would
-      // re-`world_load` every limb once per edit, which is the cost `part_expand`
-      // refuses on the same grounds — a parse per placement per edit is not a price
-      // a per-edit path can pay.
-      if disp_want > PART_MESH_MAX {
-        srv.broadcast("S:{disp_want - PART_MESH_MAX} limb surface(s) are not drawn "
-                    + "— the reserved block holds {PART_MESH_MAX}");
-      }
-      // What is left here is a limb with NEITHER body, or one whose part would not
-      // load. `A8.1`'s *cell-bodied and not drawn yet* is gone: they are drawn.
-      if disp_unskinned > 0 {
-        srv.broadcast("S:{disp_unskinned} bound limb(s) have no body that can be "
-                    + "drawn — no mesh, and no part whose cells load");
-      }
-      for disp_c in disp_drawn..PART_MESH_MAX {
-        srv.broadcast("M:{PART_MESH_BASE + disp_c};0;");
-      }
-      if tracing {
-        println("editor: part display rebuilt — {disp_n} derived columns over "
-              + "{len(part_disp.w_chunks)} chunks in {(ticks() - disp_t0) / 1000 ?? 0} ms");
-      }
-    }
+    (disp_key, disp_tau, part_disp) = show_part(wld, in_part, part_name, srv, tracing, disp_key, disp_tau, part_disp);
 
     // ── flush the dirty set ────────────────────────────────────────────────
     // One place rebuilds. A chunk that is dirty but not on screen is simply
     // dropped from the set: it will be built from the current world when it next
     // comes into range, so remembering it would be work with no observer.
-    if len(dirty.items) != 0 {
-      t_flush = ticks();
-      nrebuilt = 0;
-      // ── A REBUILD IS ONE TRANSACTION (`Z:1` … `Z:0`) ──────────────────────
-      //
-      // ⚠ THE GROUND HAS NO SKIRTS. `chunk_mesh_mat` emits a cell as a fan and
-      // nothing vertical, because the corner means make neighbouring chunks meet
-      // exactly — which they do, once BOTH have been rebuilt. In between, the
-      // step between a new chunk and its stale neighbour is not a shading seam
-      // but an actual GAP, and you see sky through the hill you are raising.
-      //
-      // Sending the batch back-to-back does not fix that: the client renders
-      // frames as the messages arrive, so it draws several partial states
-      // whatever order the server writes them in. The swap has to be atomic AT
-      // THE CLIENT, so the batch is bracketed and the client stages everything
-      // between the brackets and applies it in one go.
-      // ⚠ THE DIGEST GOES OUT AT THE HEAD, BEFORE ANY BULK FRAME, and that is the
-      // whole of its "high priority": one WebSocket is FIFO, so priority is an
-      // ORDERING discipline and not a flag. A digest that waited behind a layer burst
-      // would be a fast check turned slow without a line changing.
-      srv.broadcast("Z:1");
-      for dc2 in dirty.items {
-        live = false;
-        for lid2 in loaded { if lid2 == dc2.id { live = true; } }
-        if live {
-          // ⚠ THE VOXELS GO FIRST, INSIDE THE SAME `Z:` BRACKET as the meshes. A
-          // rebuild is one transaction to the client — a chunk swapped in beside a
-          // stale neighbour leaves a real gap — and the cache is part of that instant
-          // rather than a thing that catches up afterwards.
-          // ⚠ THE CACHE AND THE MESH COME FROM ONE STORE, and in part mode that is
-          // the DISPLAY world (`A7.3f`). Sending the layers from the authored part
-          // and the mesh from the expansion would put the client's own derived
-          // ground a whole instance away from the server's — which is precisely
-          // what `S3`'s checksum exists to catch, so it would go red as a *cache*
-          // disagreement and name nothing about instances.
-          if in_part {
-            send_layers(srv, part_disp, dc2.cx, dc2.cz);
-          } else {
-            send_layers(srv, wld, dc2.cx, dc2.cz);
-          }
-          dms = if in_part {
-                  hex_mesh::chunk_meshes_all(dc2.cx, dc2.cz, part_disp, false, sess.es_runs, sess.es_roofs,
-                    sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
-                    sess.es_props, sess.es_slabs, sess.es_holes)
-                } else {
-                  hex_mesh::chunk_meshes_all(dc2.cx, dc2.cz, wld, false, sess.es_runs, sess.es_roofs,
-                    sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
-                    sess.es_props, sess.es_slabs, sess.es_holes)
-                };
-          dm = hex_mesh::chunk_mesh_slot(dms, 0);
-          // ⚠ S3: the checksum of the ground mesh THIS SERVER just built, so the
-          // client can derive its own from its cache and prove it is the same one.
-          // Not a count and not a picture: a mesh with the right number of vertices
-          // in the wrong places is exactly the failure this exists to catch.
-          srv.broadcast("Q:{dc2.cx},{dc2.cz},{hex_mesh::mesh_crc(dm)}");
-          // S4 — the ~1 MB of ASCII floats this line used to broadcast unconditionally.
-          gn2 = send_ground(srv, clients,
-                  "M:{dc2.id * SURFACES + MESH_FIGURE_MAX + 1};{ground_ramp()};{hex_mesh::mesh_wire(dm, GRASS_R, GRASS_G, GRASS_B)}");
-          if gn2 > 0 {
-            send_ground(srv, clients,
-              "T:{dc2.id * SURFACES + MESH_FIGURE_MAX + 1};{hex_mesh::mat_wire(mat4_identity())}");
-          }
-          g_sent = g_sent + gn2;
-          g_held = g_held + (len(clients) - gn2);
-          send_surfaces(srv, dc2.id, dms);
-          nrebuilt = nrebuilt + 1;
-        }
-      }
-      srv.broadcast("Z:0");
-      dirty.items = [];
-      if nrebuilt != 0 {
-        println("editor: rebuilt {nrebuilt} chunks in "
-                + "{(ticks() - t_flush) / 1000 ?? 0} ms");
-        // Say it on the wire, not only to the console. A client — a gate above
-        // all — can otherwise learn that the WORLD changed (the load is
-        // acknowledged) but never that the PICTURE caught up, and the two are
-        // several ticks apart. Every mesh-reading gate that "settled" on a value
-        // was really settling on the last one, and `persist` did it about one run
-        // in five. This is the missing half of that handshake.
-        srv.broadcast("S:rebuilt {nrebuilt} chunks");
-        // Anchors are re-resolved HERE, where geometry has just changed, so a
-        // trigger cannot be left pointing at a world that no longer exists.
-        // The rule is `hex_editor`'s; SAYING it is the server's. The resolver
-        // returns what it found rather than broadcasting from inside a loop over
-        // geometry, which is what made the rule need a socket to be tested at all.
-        for tn in hex_editor::triggers_resolve(trigs, wld) {
-          if tn.tn_what == hex_editor::TG_BROKEN {
-            srv.broadcast("S:trigger {tn.tn_id} BROKEN — the ground it named is now "
-                        + "material {tn.tn_mat}");
-            println("editor: trigger {tn.tn_id} BROKEN");
-          } else {
-            srv.broadcast("S:trigger {tn.tn_id} followed to height {tn.tn_h}");
-            println("editor: trigger {tn.tn_id} followed to {tn.tn_h}");
-          }
-        }
-      }
-    }
+    (g_held, g_sent) = flush_dirty(wld, dirty, clients, in_part, loaded, part_disp, sess, srv, trigs, g_held, g_sent);
 
     // ── stream the ground: chunks in, chunks out ───────────────────────────
     // Only when the character's HEX changes, not every tick — the visible set
@@ -7192,155 +7471,10 @@ fn main() {
     // be work with no observable effect. This is the bounded, incremental
     // re-derivation `L3` asks for, at the granularity the field itself has.
     (hxa_q, hxa_r) = px_to_hex(wk.wk_x, wk.wk_z);
-    if !have_hex || hxa_q != last_hq || hxa_r != last_hr {
-      have_hex = true;
-      last_hq = hxa_q;
-      last_hr = hxa_r;
-
-      // ⚠ THE LEVEL STAMP USED TO BE HERE, AND ONLY BECAUSE `last_hq`/`last_hr`
-      // WERE — plan 22 `T1`. It is the walker's business, not the streamer's: it is
-      // keyed on the hex the WALKER entered, and this block is keyed on the hex the
-      // streaming set is a function of. They were the same integer pair and that is
-      // the whole of why they shared a block.
-      //
-      // ⚠ WHAT MOVED WITH IT IS ONE BEHAVIOUR: an `at` teleport into a new cell while
-      // levelling stamped a pad on arrival, with no tick at all. The tick after it
-      // does now. `cellar.keys` teleports four times with levelling ON and its world
-      // is `c96b2ce7a569fa2dd88577a71a507f48` either way — which is what says the
-      // difference is a pass of the pump and not a pad.
-      home = gm::chunk_of(hxa_q, hxa_r, CHUNK_SHIFT);
-      next_loaded: vector<integer> = [];
-      // ⚠ THE COORDS BESIDE THE IDS, because `enc_coord` packs and nothing unpacks.
-      // The digest needs `(cx, cz)` and this is the one loop that has them for the
-      // VISIBLE set — which is what the digest is of.
-      next_coords: vector<DirtyChunk> = [];
-      // STREAMING IS A TRANSACTION TOO. A chunk arriving beside one that is still
-      // being retired, or six surfaces of one chunk landing across two frames,
-      // is the same tear as a partial rebuild — the ground has no skirts either
-      // way. This is the second mesh path; the flush below is the first, and both
-      // now bracket what they publish.
-      sbatch = false;
-      added = 0;
-      for scz in home.cy - CHUNK_R..home.cy + CHUNK_R + 1 {
-        for scx in home.cx - CHUNK_R..home.cx + CHUNK_R + 1 {
-          if chunk_in_range(scx, scz, hxa_q, hxa_r) {
-            cid = gm::enc_coord(scx, scz);
-            next_loaded += [cid];
-            next_coords += [DirtyChunk { id: cid, cx: scx, cz: scz }];
-            seen = false;
-            for lz in loaded { if lz == cid { seen = true; } }
-            if !seen {
-              // Open the transaction on the FIRST add, not on every tick: the
-              // streaming pass runs each tick and almost always has nothing to
-              // say, so an unconditional bracket would be 30 empty pairs a second.
-              if !sbatch { srv.broadcast("Z:1"); sbatch = true; }
-              // The same store the flush uses, for the same reason — `A7.3f`.
-              if in_part {
-                send_layers(srv, part_disp, scx, scz);
-              } else {
-                send_layers(srv, wld, scx, scz);
-              }
-              cms = if in_part {
-                      hex_mesh::chunk_meshes_all(scx, scz, part_disp, false, sess.es_runs, sess.es_roofs,
-                        sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
-                        sess.es_props, sess.es_slabs, sess.es_holes)
-                    } else {
-                      hex_mesh::chunk_meshes_all(scx, scz, wld, false, sess.es_runs, sess.es_roofs,
-                        sess.es_leaves, sess.es_open, sess.es_annex, sess.es_awalls,
-                        sess.es_props, sess.es_slabs, sess.es_holes)
-                    };
-              cmesh = hex_mesh::chunk_mesh_slot(cms, 0);
-              srv.broadcast("Q:{scx},{scz},{hex_mesh::mesh_crc(cmesh)}");
-              gn1 = send_ground(srv, clients,
-                      "M:{cid * SURFACES + MESH_FIGURE_MAX + 1};{ground_ramp()};{hex_mesh::mesh_wire(cmesh, GRASS_R, GRASS_G, GRASS_B)}");
-              g_sent = g_sent + gn1;
-              g_held = g_held + (len(clients) - gn1);
-              // ⚠ THE SAME FUNCTION AS THE FLUSH, WHICH IT SAID IT WAS AND WAS NOT.
-              // This comment used to read *"the same loop as the flush, over the same
-              // list, in the same order"* over a copy that wrote the ramp as a literal
-              // `0` where the flush asked `surface_ramp` — so water was flat when a
-              // chunk streamed in and depth-ramped after any edit near it.
-              send_surfaces(srv, cid, cms);
-              // ⚠ THE GROUND'S PLACEMENT IS BROADCAST, not sent with its mesh. A
-              // deriving client installs its OWN ground under this id and still
-              // needs the transform; the mesh above is the one thing it is spared.
-              srv.broadcast("T:{cid * SURFACES + MESH_FIGURE_MAX + 1};{hex_mesh::mat_wire(mat4_identity())}");
-              added = added + 1;
-            }
-          }
-        }
-      }
-      dropped = 0;
-      for lz2 in loaded {
-        still = false;
-        for nz in next_loaded { if nz == lz2 { still = true; } }
-        // EVERY surface retires together: each rides on an offset id and would
-        // otherwise linger on the client — a strip of road, or a fence, floating
-        // where its ground used to be.
-        //
-        // ⚠ THIS WAS SIX HAND-WRITTEN LINES AND THE SEVENTH SURFACE WAS ADDED
-        // WITHOUT IT. Every floor of every chunk the streamer dropped stayed on the
-        // client for ever, which `stream.mjs` caught as **82 live chunks against a
-        // draw radius that holds about 50** — the stale ids kept counting. A
-        // hand-unrolled list is a place to forget one; the loop is the same claim
-        // the constant already makes, so adding an eighth surface cannot miss it.
-        if !still {
-          if !sbatch { srv.broadcast("Z:1"); sbatch = true; }
-          for xsurf in 1..(SURFACES + 1) {
-            srv.broadcast("X:{lz2 * SURFACES + MESH_FIGURE_MAX + xsurf}");
-          }
-          dropped = dropped + 1;
-        }
-      }
-      loaded = next_loaded;
-      digest_coords = next_coords;
-      if sbatch { srv.broadcast("Z:0"); }
-      if added != 0 || dropped != 0 {
-        println("editor: hex ({last_hq},{last_hr}) — +{added} −{dropped} chunks, "
-                + "{len(loaded)} live");
-      }
-    }
+    (have_hex, loaded, digest_coords, g_held, g_sent, last_hq, last_hr) = stream_ground(wld, clients, hxa_q, hxa_r, in_part, part_disp, sess, srv, have_hex, loaded, digest_coords, g_held, g_sent, last_hq, last_hr);
 
     // ── publish, only when something actually changed ──────────────────────
-    if moved {
-      // One stride is half a cycle, so the phase advances by π per stride.
-      phase = wk.wk_walked / (STRIDE_M / WU_PER_M ?? 1.0) ?? 0.0;
-      swing = sin(phase * PI) * LEG_SWING;
-      aswing = sin(phase * PI) * ARM_SWING;
-      bmat = body_at(wk.wk_x, wk.wk_y, wk.wk_z, wk.wk_yaw);
-      hipz = hd * 0.42;
-      shz = hd * 2.0 * 0.5 + hd * 0.16;
-      t_body = "T:{PART_BODY};{hex_mesh::mat_wire(bmat)}";
-      t_leg_l = "T:{PART_LEG_L};{hex_mesh::mat_wire(limb_at(bmat, 0.0, hip_wu(), 0.0 - hipz, swing))}";
-      t_leg_r = "T:{PART_LEG_R};{hex_mesh::mat_wire(limb_at(bmat, 0.0, hip_wu(), hipz, 0.0 - swing))}";
-      t_arm_l = "T:{PART_ARM_L};{hex_mesh::mat_wire(limb_at(bmat, 0.0, shoulder_wu(), 0.0 - shz, 0.0 - aswing))}";
-      t_arm_r = "T:{PART_ARM_R};{hex_mesh::mat_wire(limb_at(bmat, 0.0, shoulder_wu(), shz, aswing))}";
-      fogw = fog_wire(wk.wk_x, wk.wk_y, wk.wk_z);
-      // ⚠ A CLOSED TAB IS INVISIBLE TO THIS LOOP. `server`'s own docs say it:
-      // disconnect events (kind 2) are "skipped internally", so `poll_event`
-      // never reports one, and `send_to`'s boolean is "true on success" —
-      // success meaning the frame was QUEUED, not that the peer is still there.
-      // Measured: a client that closed four seconds earlier still took `true`
-      // from every send. There is no prompt liveness signal to be had here.
-      //
-      // So do not ask. The six SHARED frames go through `broadcast`, which
-      // iterates the library's own active-client set in Rust — a departed client
-      // is not in it, by construction, and nothing here has to track departures
-      // to get that right.
-      //
-      // The camera cannot join them: it is solved per client, because each one
-      // has its own aspect ratio. That one frame still goes by `cid`, and a
-      // stale entry costs exactly that — one frame a tick, bounded by the
-      // high-water mark of concurrent clients, because the library REUSES a
-      // freed slot (measured: five sequential clients all came back as cid 0,
-      // and the list stayed at one entry).
-      live_clients = srv.broadcast(fogw);
-      srv.broadcast(t_body);
-      srv.broadcast(t_leg_l);
-      srv.broadcast(t_leg_r);
-      srv.broadcast(t_arm_l);
-      srv.broadcast(t_arm_r);
-    }
+    live_clients = publish_move(moved, hd, srv, wk, live_clients);
     // ── ⚠ AND THE CAMERA PUBLISHES ON ITS OWN CHANGE, NOT THE CHARACTER'S ──────
     //
     // This lived inside `if moved` and that was a real defect, not a tidiness one:

@@ -5874,7 +5874,7 @@ pub struct Dressed {
   pub dr_code:   integer,
   pub dr_q:      integer = 0,
   pub dr_r:      integer = 0,
-  dr_height: integer = 0,
+  pub dr_height: integer = 0,
   pub dr_count:  integer = 0,      // how many props are in the cell NOW
   pub dr_fit:    Fit = Fit {},
   pub dr_why:    text = "",
