@@ -4,9 +4,9 @@ schema_version = 1
 
 [[package]]
 name = "hex_field"
-version = "0.1.12"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_field-v0.1.12/hex_field-0.1.12.tar.gz"
-sha256 = "78c2a0415a0fa4aa3a8f68637845f411d3caa3e9d66f4a6ba142069a226db5e8"
+version = "0.1.14"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_field-v0.1.14/hex_field-0.1.14.tar.gz"
+sha256 = "c4e984e767c764ce0f8a776662107b7f3456651684057d674aac183744cd4af0"
 source = "registry"
 
 [[package]]
