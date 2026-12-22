@@ -11,4 +11,9 @@ moros_map    = { path = "../moros_map" }
 moros_editor = { path = "../moros_editor" }
 moros_render = { path = "../moros_render" }
 graphics     = ">=0.14.4"
+# graphics 0.14 asks for `gpu >=0.4.1`, which resolves inside the 0.4 line, and every gpu
+# before 0.6.1 writes its drop hooks as `fn OpDrop`, which current loft refuses
+# (`hook-written-as-fn`).  Declared here so the whole tree takes 0.6.1, the first release
+# with `operator drop`; graphics 0.14.6 builds against it unchanged.
+gpu          = ">=0.6.1"
 mesh3d       = ">=0.1.5"
